@@ -26,15 +26,17 @@ import {
   FIXED_PHYSICS_DT,
   PlayerSeed,
   stepMatchFixed,
-  updateMmr,
+  type StepEvents,
 } from './game/physics';
 import { InputQueue, shapeAnalog } from './game/input';
+import { NetClient } from './game/netclient';
 import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
 import {
   ArcadeModifier,
   ArenaMap,
   GameMode,
   LobbyRoomSummary,
+  MatchConfig,
   MatchState,
   PhysicsPresetId,
   PlayerInput,
@@ -192,6 +194,14 @@ export default function App() {
   const droppedSimSecondsRef = useRef<number>(0);
   const touchMoveXRef = useRef<number>(0);
   const wsRef = useRef<WebSocket | null>(null);
+  // Server-authoritative online match state (plan §5). When netClientRef
+  // is set, the frame loop renders a server match: inputs go out over
+  // the socket and snapshots rebase the local render state.
+  const netClientRef = useRef<NetClient | null>(null);
+  const netSelfIdRef = useRef<string | null>(null);
+  const netInputSeqRef = useRef<number>(0);
+  const netSendAccumRef = useRef<number>(0);
+  const netOverHandledRef = useRef<boolean>(false);
   const spectatorRef = useRef<boolean>(false);
   const modalOpenRef = useRef<boolean>(false);
   const profileRef = useRef<PlayerProfile>(DEFAULT_PROFILE);
@@ -273,6 +283,8 @@ export default function App() {
 
   const startShowcaseMatch = useCallback(
     (mapToUse: ArenaMap) => {
+      netClientRef.current = null;
+      netSelfIdRef.current = null;
       physicsAccumRef.current = 0;
       inputQueueRef.current.reset();
       simStepRef.current = 0;
@@ -311,6 +323,8 @@ export default function App() {
       const mapUse = overrideMap ?? selectedMap;
       const modeUse = overrideMode ?? selectedMode;
       const advUse = overrideAdv ?? advancedPhysics;
+      netClientRef.current = null;
+      netSelfIdRef.current = null;
 
       keysRef.current.clear();
       touchInputRef.current = {
@@ -376,6 +390,110 @@ export default function App() {
       setShellState('playing');
     },
     [selectedMap, selectedMode, advancedPhysics, physicsPreset, arcadeModifier, rankedQueue, buildSnapshot]
+  );
+
+  // Start a server-authoritative online match (plan §5): the server has
+  // already built this exact state; we recreate it locally purely as the
+  // render/prediction surface and let NetClient rebase it on snapshots.
+  const startNetMatch = useCallback(
+    (begin: {
+      map: ArenaMap;
+      config: MatchConfig;
+      seeds: PlayerSeed[];
+      selfPlayerId: string;
+    }) => {
+      const st = createMatchState(begin.map, begin.config, begin.seeds);
+      physicsAccumRef.current = 0;
+      inputQueueRef.current.reset();
+      simStepRef.current = 0;
+      droppedSimSecondsRef.current = 0;
+      touchMoveXRef.current = 0;
+      netClientRef.current = new NetClient(begin.selfPlayerId);
+      netSelfIdRef.current = begin.selfPlayerId;
+      netInputSeqRef.current = 0;
+      netSendAccumRef.current = 0;
+      netOverHandledRef.current = false;
+      matchRef.current = st;
+      replayFramesRef.current = [];
+      replaySampleAccumRef.current = 0;
+      camRef.current = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2, zoom: 1 };
+      setSpectatorMode(false);
+      setMatchResult(null);
+      setLobbyOpen(false);
+      setStudioOpen(false);
+      setHud(buildSnapshot(st));
+      setShellState('playing');
+    },
+    [buildSnapshot]
+  );
+
+  // The server has declared the online match over: results, MMR and the
+  // updated profile all come from its payload — the client computes
+  // nothing competitive here (plan §6).
+  const finalizeNetMatch = useCallback(
+    (over: {
+      winnerId: string | null;
+      winnerName: string | null;
+      winReason: string | null;
+      standings: Array<{ id: string; knockouts: number }>;
+      mmr: Record<string, { delta: number; mmr: number }>;
+      profile: PlayerProfile | null;
+    }) => {
+      if (netOverHandledRef.current) return;
+      netOverHandledRef.current = true;
+      const st = matchRef.current;
+      const selfId = netSelfIdRef.current;
+      const selfPlayer = st?.players.find((p) => p.id === selfId);
+      const selfStanding = over.standings.find((s) => s.id === selfId);
+      const won = over.winnerId !== null && over.winnerId === selfId;
+      const mmrInfo = over.mmr?.[profileRef.current.handle];
+      if (over.profile?.handle) setProfile(over.profile);
+
+      let hasReplay = false;
+      if (st && replayFramesRef.current.length > 0) {
+        const clip: ReplayClip = {
+          id: `rep-${Date.now()}`,
+          title: `${st.map.name} · ${st.config.mode.toUpperCase()}`,
+          mapName: st.map.name,
+          mode: st.config.mode,
+          createdAt: new Date().toISOString(),
+          durationSec: Math.round(st.timeElapsed),
+          winnerName: over.winnerName ?? 'Draw',
+          playerMeta: st.players.map((p) => ({
+            id: p.id,
+            name: p.name,
+            loadout: p.loadout,
+            team: p.team,
+          })),
+          frames: replayFramesRef.current.slice(-450),
+        };
+        hasReplay = true;
+        setReplays((prev) => [clip, ...prev].slice(0, 20));
+        setLatestReplayId(clip.id);
+        fetch('/api/replays', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(clip),
+        }).catch(() => {});
+      }
+
+      setMatchResult({
+        won,
+        winnerName: over.winnerName ?? 'Draw',
+        reason: over.winReason ?? 'Match Complete',
+        mode: st?.config.mode ?? 'classic',
+        mapName: st?.map.name ?? '',
+        knockouts: selfStanding?.knockouts ?? 0,
+        damageDealt: selfPlayer?.damageDealt ?? 0,
+        mmrDelta: mmrInfo?.delta ?? 0,
+        newMmr: mmrInfo?.mmr ?? profileRef.current.mmr,
+        newTier: computeRankTier(mmrInfo?.mmr ?? profileRef.current.mmr),
+        ranked: st?.config.ranked ?? false,
+        hasReplay,
+      });
+      setShellState('gameover');
+    },
+    []
   );
 
   // Assemble the local player's current input snapshot from every source
@@ -461,19 +579,13 @@ export default function App() {
       const knockouts = human?.knockouts ?? 0;
       const damageDealt = human?.damageDealt ?? 0;
 
+      // Local matches are practice: profile stats and MMR are written
+      // only by the server from authoritative online matches (plan §6),
+      // so a local result no longer posts a self-computed profile.
       const prevProf = profileRef.current;
-      const nextMmr = st.config.ranked
-        ? updateMmr(prevProf.mmr, won, knockouts)
-        : prevProf.mmr;
-      const mmrDelta = nextMmr - prevProf.mmr;
-      const nextTier = computeRankTier(nextMmr);
-
-      const wasBehind = human ? Boolean(st.wasBehindAtHalfway[human.id]) : false;
-      const prevMapStat = prevProf.mapStats[st.map.name] ?? {
-        played: 0,
-        wins: 0,
-        knockouts: 0,
-      };
+      const mmrDelta = 0;
+      const nextMmr = prevProf.mmr;
+      const nextTier = prevProf.tier;
 
       const clip: ReplayClip = {
         id: `rep-${Date.now()}`,
@@ -501,33 +613,6 @@ export default function App() {
           body: JSON.stringify(clip),
         }).catch(() => {});
       }
-
-      const updatedProfile: PlayerProfile = {
-        ...prevProf,
-        mmr: nextMmr,
-        tier: nextTier,
-        matchesPlayed: prevProf.matchesPlayed + 1,
-        wins: prevProf.wins + (won ? 1 : 0),
-        totalKnockouts: prevProf.totalKnockouts + knockouts,
-        comebackWins: prevProf.comebackWins + (won && wasBehind ? 1 : 0),
-        rankedWins: prevProf.rankedWins + (won && st.config.ranked ? 1 : 0),
-        casualWins: prevProf.casualWins + (won && !st.config.ranked ? 1 : 0),
-        mapStats: {
-          ...prevProf.mapStats,
-          [st.map.name]: {
-            played: prevMapStat.played + 1,
-            wins: prevMapStat.wins + (won ? 1 : 0),
-            knockouts: prevMapStat.knockouts + knockouts,
-          },
-        },
-      };
-
-      setProfile(updatedProfile);
-      fetch('/api/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedProfile),
-      }).catch(() => {});
 
       setMatchResult({
         won,
@@ -587,22 +672,54 @@ export default function App() {
         // events, so it latches here; keyboard/touch latch at event time),
         // then let the fixed steps consume latched snapshots in order.
         latchInputSnapshot();
-        const events = stepMatchFixed(st, dt, {}, physicsAccumRef, {
-          stepCounterRef: simStepRef,
-          droppedSecondsRef: droppedSimSecondsRef,
-          inputForStep: (_stepIndex, simTimeSec) => {
-            const humanInput =
-              currentShell === 'playing'
-                ? inputQueueRef.current.inputForStep(simTimeSec)
-                : null;
-            const inputs: Record<string, PlayerInput> = {};
-            for (const p of st.players) {
-              inputs[p.id] =
-                p.isHuman && humanInput ? humanInput : computeAiInput(st, p);
-            }
-            return inputs;
-          },
-        });
+        const netClient =
+          currentShell === 'playing' ? netClientRef.current : null;
+        let events: StepEvents;
+        if (netClient) {
+          // Online match: send our input to the server (~30 Hz) and let
+          // the NetClient rebase/predict the render state. The server is
+          // the only sim that counts (plan §5).
+          const selfPlayer = st.players.find(
+            (p) => p.id === netSelfIdRef.current
+          );
+          const ownInput = buildHumanInput(selfPlayer, now);
+          netSendAccumRef.current += dt;
+          if (netSendAccumRef.current >= 1 / 30) {
+            netSendAccumRef.current = 0;
+            netInputSeqRef.current += 1;
+            wsRef.current?.send(
+              JSON.stringify({
+                type: 'match:input',
+                seq: netInputSeqRef.current,
+                input: ownInput,
+              })
+            );
+          }
+          events = netClient.update(st, dt, ownInput, now);
+          // Authoritative events (KOs…) ride the snapshots; fold them in
+          // so the shared sound/HUD block below treats them as fact.
+          const serverEvents = netClient.drainServerEvents();
+          events.koEvents.push(...serverEvents.koEvents);
+          events.captures += serverEvents.captures;
+          events.shatters += serverEvents.shatters;
+        } else {
+          events = stepMatchFixed(st, dt, {}, physicsAccumRef, {
+            stepCounterRef: simStepRef,
+            droppedSecondsRef: droppedSimSecondsRef,
+            inputForStep: (_stepIndex, simTimeSec) => {
+              const humanInput =
+                currentShell === 'playing'
+                  ? inputQueueRef.current.inputForStep(simTimeSec)
+                  : null;
+              const inputs: Record<string, PlayerInput> = {};
+              for (const p of st.players) {
+                inputs[p.id] =
+                  p.isHuman && humanInput ? humanInput : computeAiInput(st, p);
+              }
+              return inputs;
+            },
+          });
+        }
 
         if (currentShell === 'playing') {
           if (events.bounceBoosts > 0) soundEngine.playBounceBoost();
@@ -692,7 +809,9 @@ export default function App() {
             });
           }
 
-          if (st.finished) {
+          if (st.finished && !netClient) {
+            // Online matches end via the server's match:over message,
+            // never via the local state (plan §5/§6).
             finalizeMatch(st);
           }
         }
@@ -861,7 +980,20 @@ export default function App() {
         if (msg.type === 'lobby:state' && msg.room) {
           setActiveRoom(msg.room);
         } else if (msg.type === 'lobby:started') {
-          startPlayMatch();
+          // The server follows this with a match:begin per seated
+          // player; the match itself is server-run now (plan §5), so
+          // there is nothing local to start here.
+        } else if (msg.type === 'match:begin' && msg.map && msg.config && msg.seeds) {
+          startNetMatch({
+            map: msg.map as ArenaMap,
+            config: msg.config as MatchConfig,
+            seeds: msg.seeds as PlayerSeed[],
+            selfPlayerId: String(msg.selfPlayerId),
+          });
+        } else if (msg.type === 'match:snapshot' && msg.snapshot) {
+          netClientRef.current?.pushSnapshot(msg.snapshot, performance.now());
+        } else if (msg.type === 'match:over') {
+          finalizeNetMatch(msg);
         }
       } catch {
         // Ignore malformed frame
@@ -870,7 +1002,7 @@ export default function App() {
     ws.onclose = () => {
       setWsConnected(false);
     };
-  }, [startPlayMatch]);
+  }, [startNetMatch, finalizeNetMatch]);
 
   const handleCreateLobby = async (opts: { isPrivate: boolean; name: string }) => {
     const res = await fetch('/api/lobbies', {
@@ -914,12 +1046,22 @@ export default function App() {
   const handleSaveProfile = async (patch: Partial<PlayerProfile>) => {
     const next = { ...profile, ...patch };
     setProfile(next);
+    // Claimed-handle identity (plan §6): the token lives only in this
+    // browser's localStorage and is sent as a header on profile writes.
+    const tokenKey = `knob.token.${next.handle}`;
+    const token = window.localStorage.getItem(tokenKey);
     const res = await fetch('/api/profile', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'x-knob-token': token } : {}),
+      },
       body: JSON.stringify(next),
     });
     const saved = await res.json();
+    if (saved?.claimToken) {
+      window.localStorage.setItem(tokenKey, String(saved.claimToken));
+    }
     if (saved?.handle) setProfile(saved);
   };
 

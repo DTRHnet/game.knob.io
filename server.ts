@@ -2,10 +2,14 @@ import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { BUILTIN_MAPS, getDailyChallengeMap, getWeeklyRankedMap } from './src/game/maps';
-import { computeRankTier, filterProfanity } from './src/game/physics';
+import { RoomMatch } from './src/game/matchroom';
+import { sanitizeInput } from './src/game/netmatch';
+import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
+import { mergeClientProfilePost } from './src/game/profile';
 import { ArenaMap, LobbyRoomSummary, PlayerProfile, ReplayClip } from './src/game/types';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -14,6 +18,9 @@ const DATA_FILE = path.resolve(process.cwd(), '.knob_store.json');
 interface StoreData {
   maps: ArenaMap[];
   profiles: Record<string, PlayerProfile>;
+  /** sha256 hashes of per-handle claim tokens (plan §6 identity). The
+   *  token itself is only ever held by the claiming browser. */
+  profileSecrets: Record<string, string>;
   replays: ReplayClip[];
   reports: Array<{ id: string; target: string; reason: string; createdAt: string }>;
 }
@@ -22,7 +29,10 @@ function loadStore(): StoreData {
   try {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-      return JSON.parse(raw) as StoreData;
+      const parsed = JSON.parse(raw) as StoreData;
+      // Stores written before claim tokens existed have no secrets map.
+      if (!parsed.profileSecrets) parsed.profileSecrets = {};
+      return parsed;
     }
   } catch {
     // Fallback to clean initial store
@@ -30,9 +40,14 @@ function loadStore(): StoreData {
   return {
     maps: [],
     profiles: {},
+    profileSecrets: {},
     replays: [],
     reports: [],
   };
+}
+
+function hashClaimToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
 }
 
 function saveStore(data: StoreData): void {
@@ -143,6 +158,160 @@ function broadcastRoom(code: string, payload: unknown, exclude?: WebSocket): voi
   }
 }
 
+function sendToConn(connId: string, payload: unknown): void {
+  for (const meta of wsClients.values()) {
+    if (meta.playerId === connId && meta.ws.readyState === WebSocket.OPEN) {
+      meta.ws.send(JSON.stringify(payload));
+    }
+  }
+}
+
+// ── Server-authoritative room matches (plan §5) ──────────────────────
+
+interface LiveMatch {
+  match: RoomMatch;
+  simTimer: NodeJS.Timeout | null;
+  snapTimer: NodeJS.Timeout | null;
+}
+
+const roomMatches = new Map<string, LiveMatch>();
+
+function resolveRoomMap(room: LobbyRoomSummary): ArenaMap {
+  return (
+    BUILTIN_MAPS.find((m) => m.id === room.mapId) ??
+    store.maps.find((m) => m.id === room.mapId) ??
+    getDailyChallengeMap()
+  );
+}
+
+function sendMatchBegin(
+  code: string,
+  live: LiveMatch,
+  seatConnId: string,
+  stateId: string,
+  withSnapshot = false
+): void {
+  const { match } = live;
+  sendToConn(seatConnId, {
+    type: 'match:begin',
+    code,
+    map: match.state.map,
+    config: match.config,
+    seeds: match.seeds,
+    selfPlayerId: stateId,
+  });
+  if (withSnapshot) {
+    // Rejoining mid-match: hand over the current truth immediately,
+    // without draining the room's pending event queue.
+    sendToConn(seatConnId, {
+      type: 'match:snapshot',
+      snapshot: match.takeSnapshot(),
+    });
+  }
+}
+
+function startRoomMatch(room: LobbyRoomSummary): void {
+  if (roomMatches.has(room.code)) return;
+  const connected = new Set<string>();
+  for (const meta of wsClients.values()) {
+    if (meta.roomCode === room.code) connected.add(meta.playerId);
+  }
+  const match = new RoomMatch(room, resolveRoomMap(room), connected);
+  const live: LiveMatch = { match, simTimer: null, snapTimer: null };
+  roomMatches.set(room.code, live);
+
+  for (const seat of match.seats) {
+    if (seat.connected) sendMatchBegin(room.code, live, seat.connId, seat.stateId);
+  }
+
+  let last = Date.now();
+  live.simTimer = setInterval(() => {
+    const now = Date.now();
+    const dt = Math.min((now - last) / 1000, 0.25);
+    last = now;
+    match.advance(dt, now);
+    if (match.state.finished) finishRoomMatch(room.code);
+  }, 8);
+  live.snapTimer = setInterval(() => {
+    broadcastRoom(room.code, { type: 'match:snapshot', snapshot: match.takeSnapshot() });
+  }, 33);
+}
+
+function finishRoomMatch(code: string): void {
+  const live = roomMatches.get(code);
+  if (!live) return;
+  if (live.simTimer) clearInterval(live.simTimer);
+  if (live.snapTimer) clearInterval(live.snapTimer);
+  roomMatches.delete(code);
+
+  const { match } = live;
+  // Final truth, then the result.
+  broadcastRoom(code, { type: 'match:snapshot', snapshot: match.takeSnapshot() });
+
+  const results = match.results ?? [];
+  const humanCount = results.length;
+  const mmrByHandle: Record<string, { delta: number; mmr: number }> = {};
+
+  // The server is the only scorekeeper: stats and MMR are written here,
+  // from the authoritative sim, never from a client post (plan §6).
+  for (const r of results) {
+    const profile = getOrCreateProfile(r.name);
+    profile.matchesPlayed += 1;
+    profile.wins += r.won ? 1 : 0;
+    profile.totalKnockouts += r.knockouts;
+    if (match.config.ranked) {
+      profile.rankedWins += r.won ? 1 : 0;
+    } else {
+      profile.casualWins += r.won ? 1 : 0;
+    }
+    const mapStat = profile.mapStats[match.state.map.name] ?? {
+      played: 0,
+      wins: 0,
+      knockouts: 0,
+    };
+    mapStat.played += 1;
+    mapStat.wins += r.won ? 1 : 0;
+    mapStat.knockouts += r.knockouts;
+    profile.mapStats[match.state.map.name] = mapStat;
+
+    if (match.config.ranked && humanCount >= 2) {
+      const next = updateMmr(profile.mmr, r.won, r.knockouts);
+      mmrByHandle[r.name] = { delta: next - profile.mmr, mmr: next };
+      profile.mmr = next;
+      profile.tier = computeRankTier(next);
+    }
+    store.profiles[profile.handle] = profile;
+  }
+  saveStore(store);
+
+  const standings = match.state.players.map((p) => ({
+    id: p.id,
+    name: p.name,
+    isHuman: p.isHuman,
+    knockouts: p.knockouts,
+    deaths: p.deaths,
+    stocks: p.stocks,
+    objectiveScore: p.objectiveScore,
+  }));
+
+  for (const seat of match.seats) {
+    const profile = store.profiles[seat.name];
+    sendToConn(seat.connId, {
+      type: 'match:over',
+      code,
+      winnerId: match.state.winnerId,
+      winnerName: match.state.winnerName,
+      winReason: match.state.winReason,
+      standings,
+      mmr: mmrByHandle,
+      profile: profile ?? null,
+    });
+  }
+
+  const room = lobbies.get(code);
+  if (room) broadcastRoom(code, { type: 'lobby:state', room });
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
@@ -184,23 +353,65 @@ async function startServer() {
     res.json(profile);
   });
 
+  // Claim a handle (plan §6 identity): the first client to claim a
+  // handle gets a secret token; only that token can write the profile
+  // afterwards. The token is returned exactly once, here or on the
+  // first profile post for an unclaimed handle.
+  app.post('/api/profile/claim', (req, res) => {
+    const handle = String((req.body as { handle?: string })?.handle ?? '').trim();
+    if (!handle) {
+      res.status(400).json({ error: 'Handle required' });
+      return;
+    }
+    if (store.profileSecrets[handle]) {
+      res.status(409).json({ error: 'Handle already claimed' });
+      return;
+    }
+    const token = randomBytes(24).toString('hex');
+    store.profileSecrets[handle] = hashClaimToken(token);
+    getOrCreateProfile(handle);
+    saveStore(store);
+    res.json({ ok: true, handle, claimToken: token });
+  });
+
   app.post('/api/profile', (req, res) => {
-    const incoming = req.body as Partial<PlayerProfile> & { handle: string };
+    const incoming = req.body as Partial<PlayerProfile> & {
+      handle: string;
+      claimToken?: string;
+    };
     if (!incoming?.handle) {
       res.status(400).json({ error: 'Handle required' });
       return;
     }
-    const current = getOrCreateProfile(incoming.handle, incoming.region ?? 'NA-West');
-    const updated: PlayerProfile = {
-      ...current,
-      ...incoming,
-      tier: computeRankTier(incoming.mmr ?? current.mmr),
-      loadout: incoming.loadout ? { ...current.loadout, ...incoming.loadout } : current.loadout,
-      mapStats: incoming.mapStats ? { ...current.mapStats, ...incoming.mapStats } : current.mapStats,
-    };
+    const handle = incoming.handle;
+    const current = getOrCreateProfile(handle, incoming.region ?? 'NA-West');
+    const presented =
+      (typeof req.header('x-knob-token') === 'string' && req.header('x-knob-token')) ||
+      incoming.claimToken ||
+      '';
+    const secret = store.profileSecrets[handle];
+
+    let newClaimToken: string | undefined;
+    if (secret) {
+      if (!presented || hashClaimToken(presented) !== secret) {
+        res.status(403).json({ error: 'Handle is claimed; a valid token is required' });
+        return;
+      }
+    } else if (presented) {
+      // First write carrying a token claims the handle with it.
+      store.profileSecrets[handle] = hashClaimToken(presented);
+    } else {
+      // First write with no token claims the handle and issues one.
+      newClaimToken = randomBytes(24).toString('hex');
+      store.profileSecrets[handle] = hashClaimToken(newClaimToken);
+    }
+
+    // Server-owned fields (MMR, tier, all stats) always come from the
+    // stored profile — a client post can only move cosmetics/region.
+    const updated = mergeClientProfilePost(current, incoming);
     store.profiles[updated.handle] = updated;
     saveStore(store);
-    res.json(updated);
+    res.json(newClaimToken ? { ...updated, claimToken: newClaimToken } : updated);
   });
 
   app.get('/api/replays', (_req, res) => {
@@ -315,16 +526,23 @@ async function startServer() {
     ws.on('message', (raw) => {
       const meta = wsClients.get(ws);
       if (!meta) return;
-      const now = Date.now();
-      // Basic anti-spam rate limit (max 60 msgs/sec for physics, chat limited separately)
-      if (now - meta.lastMsgTime < 12) return;
-      meta.lastMsgTime = now;
 
       let msg: { type: string; [key: string]: unknown };
       try {
         msg = JSON.parse(raw.toString());
       } catch {
         return;
+      }
+
+      // Anti-spam throttle for the one high-frequency stream
+      // (match:input, ~60/s max). Control messages are never throttled:
+      // a lobby:start sent a few ms after lobby:join is legitimate and
+      // dropping it silently wedges the room (found by the net
+      // integration test, 2026-12-04).
+      if (msg.type === 'match:input') {
+        const now = Date.now();
+        if (now - meta.lastMsgTime < 12) return;
+        meta.lastMsgTime = now;
       }
 
       if (msg.type === 'lobby:join') {
@@ -349,6 +567,13 @@ async function startServer() {
           room.playerCount = room.players.length;
           ws.send(JSON.stringify({ type: 'lobby:state', room, selfId: meta.playerId }));
           broadcastRoom(code, { type: 'lobby:state', room }, ws);
+          // Rejoining while a match is live reclaims the seat (the AI
+          // has been holding it since the grace period expired).
+          const live = roomMatches.get(code);
+          if (live) {
+            const seat = live.match.rebindSeat(name, meta.playerId);
+            if (seat) sendMatchBegin(code, live, meta.playerId, seat.stateId, true);
+          }
         } else {
           ws.send(JSON.stringify({ type: 'lobby:error', error: `Room ${code} not found` }));
         }
@@ -385,19 +610,27 @@ async function startServer() {
         const room = lobbies.get(meta.roomCode);
         if (room) {
           broadcastRoom(meta.roomCode, { type: 'lobby:started', room });
+          startRoomMatch(room);
         }
       } else if (msg.type === 'match:input' && meta.roomCode) {
-        broadcastRoom(
-          meta.roomCode,
-          { type: 'match:input', playerId: meta.playerId, input: msg.input },
-          ws
-        );
+        // Server-authoritative: inputs go to the room sim, never to
+        // other clients (the old input relay is gone — plan §5).
+        const live = roomMatches.get(meta.roomCode);
+        if (live) {
+          live.match.setInput(
+            meta.playerId,
+            sanitizeInput(msg.input),
+            typeof msg.seq === 'number' ? msg.seq : 0
+          );
+        }
       }
     });
 
     ws.on('close', () => {
       const meta = wsClients.get(ws);
       if (meta?.roomCode) {
+        const live = roomMatches.get(meta.roomCode);
+        if (live) live.match.setConnected(meta.playerId, false);
         const room = lobbies.get(meta.roomCode);
         if (room) {
           room.players = room.players.filter((p) => p.id !== meta.playerId);
