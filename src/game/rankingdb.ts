@@ -1,0 +1,352 @@
+/**
+ * Ranking persistence (plan §6): SQLite is the source of truth for
+ * profiles, claim-token hashes and the append-only match record.
+ *
+ * Why SQLite: the old design rewrote one multi-MB JSON file on every
+ * save and could not represent per-match history at all. Match results
+ * are append-only rows keyed by match id — recording the same match
+ * twice is a no-op, which is what makes "MMR moved exactly once"
+ * enforceable rather than aspirational. Profiles stay whole-profile
+ * JSON blobs in a table: the game treats a profile as one document,
+ * and only its competitive fields are competitive data.
+ *
+ * Uses Node's built-in node:sqlite (Node >= 22.5) — no native deps.
+ */
+import { DatabaseSync } from 'node:sqlite';
+import type { PlayerProfile } from './types';
+import { DEFAULT_SEASON, type RecordedMatch } from './ranking';
+
+export interface ArchivedStanding {
+  handle: string;
+  mmr: number;
+  wins: number;
+  losses: number;
+  knockouts: number;
+  ratedMatches: number;
+}
+
+interface MatchRow {
+  id: string;
+  room_code: string;
+  map_name: string;
+  mode: string;
+  ranked: number;
+  rated: number;
+  season: string;
+  played_at: string;
+}
+
+interface EntryRow {
+  match_id: string;
+  handle: string;
+  won: number;
+  knockouts: number;
+  deaths: number;
+  mmr_before: number | null;
+  mmr_after: number | null;
+}
+
+export class RankingDb {
+  private db: DatabaseSync;
+
+  constructor(filePath: string) {
+    this.db = new DatabaseSync(filePath);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS profiles (
+        handle TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS profile_secrets (
+        handle TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS match_results (
+        id TEXT PRIMARY KEY,
+        room_code TEXT NOT NULL,
+        map_name TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        ranked INTEGER NOT NULL,
+        rated INTEGER NOT NULL,
+        season TEXT NOT NULL,
+        played_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS result_entries (
+        match_id TEXT NOT NULL REFERENCES match_results(id),
+        handle TEXT NOT NULL,
+        won INTEGER NOT NULL,
+        knockouts INTEGER NOT NULL,
+        deaths INTEGER NOT NULL,
+        mmr_before INTEGER,
+        mmr_after INTEGER,
+        PRIMARY KEY (match_id, handle)
+      );
+      CREATE INDEX IF NOT EXISTS idx_entries_handle
+        ON result_entries(handle);
+      CREATE TABLE IF NOT EXISTS season_archive (
+        season TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        mmr INTEGER NOT NULL,
+        wins INTEGER NOT NULL,
+        losses INTEGER NOT NULL,
+        knockouts INTEGER NOT NULL,
+        rated_matches INTEGER NOT NULL,
+        archived_at TEXT NOT NULL,
+        PRIMARY KEY (season, handle)
+      );
+    `);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ── Meta / season ────────────────────────────────────────────────
+
+  getMeta(key: string): string | null {
+    const row = this.db
+      .prepare('SELECT value FROM meta WHERE key = ?')
+      .get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        'INSERT INTO meta (key, value) VALUES (?, ?) ' +
+          'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+      )
+      .run(key, value);
+  }
+
+  currentSeason(): string {
+    return this.getMeta('current_season') ?? DEFAULT_SEASON;
+  }
+
+  setSeason(season: string): void {
+    this.setMeta('current_season', season);
+  }
+
+  // ── Profiles & claim secrets ─────────────────────────────────────
+
+  countProfiles(): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM profiles')
+      .get() as { n: number };
+    return Number(row.n);
+  }
+
+  loadProfiles(): Record<string, PlayerProfile> {
+    const out: Record<string, PlayerProfile> = {};
+    const rows = this.db
+      .prepare('SELECT handle, json FROM profiles')
+      .all() as unknown as Array<{ handle: string; json: string }>;
+    for (const row of rows) {
+      out[row.handle] = JSON.parse(row.json) as PlayerProfile;
+    }
+    return out;
+  }
+
+  saveProfile(profile: PlayerProfile): void {
+    this.db
+      .prepare(
+        'INSERT INTO profiles (handle, json, updated_at) VALUES (?, ?, ?) ' +
+          'ON CONFLICT(handle) DO UPDATE SET json = excluded.json, ' +
+          'updated_at = excluded.updated_at'
+      )
+      .run(profile.handle, JSON.stringify(profile), new Date().toISOString());
+  }
+
+  loadSecrets(): Record<string, string> {
+    const out: Record<string, string> = {};
+    const rows = this.db
+      .prepare('SELECT handle, token_hash FROM profile_secrets')
+      .all() as unknown as Array<{ handle: string; token_hash: string }>;
+    for (const row of rows) out[row.handle] = row.token_hash;
+    return out;
+  }
+
+  saveSecret(handle: string, tokenHash: string): void {
+    this.db
+      .prepare(
+        'INSERT INTO profile_secrets (handle, token_hash) VALUES (?, ?) ' +
+          'ON CONFLICT(handle) DO UPDATE SET token_hash = excluded.token_hash'
+      )
+      .run(handle, tokenHash);
+  }
+
+  // ── Append-only match record ─────────────────────────────────────
+
+  /**
+   * Record one finished match. Returns true when the match was new;
+   * recording an already-known match id changes nothing and returns
+   * false (idempotent writes, plan §6).
+   */
+  recordMatch(match: RecordedMatch): boolean {
+    this.db.exec('BEGIN');
+    try {
+      const info = this.db
+        .prepare(
+          'INSERT OR IGNORE INTO match_results ' +
+            '(id, room_code, map_name, mode, ranked, rated, season, played_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          match.id,
+          match.roomCode,
+          match.mapName,
+          match.mode,
+          match.ranked ? 1 : 0,
+          match.rated ? 1 : 0,
+          match.season,
+          match.playedAt
+        );
+      if (Number(info.changes) === 0) {
+        this.db.exec('COMMIT');
+        return false;
+      }
+      const insertEntry = this.db.prepare(
+        'INSERT INTO result_entries ' +
+          '(match_id, handle, won, knockouts, deaths, mmr_before, mmr_after) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const e of match.entries) {
+        insertEntry.run(
+          match.id,
+          e.handle,
+          e.won ? 1 : 0,
+          e.knockouts,
+          e.deaths,
+          e.mmrBefore,
+          e.mmrAfter
+        );
+      }
+      this.db.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  hasMatch(id: string): boolean {
+    const row = this.db
+      .prepare('SELECT id FROM match_results WHERE id = ?')
+      .get(id) as { id: string } | undefined;
+    return row !== undefined;
+  }
+
+  countMatches(): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM match_results')
+      .get() as { n: number };
+    return Number(row.n);
+  }
+
+  /** All recorded matches (optionally one season), oldest first. */
+  listMatches(season?: string): RecordedMatch[] {
+    const matchRows = (
+      season
+        ? this.db
+            .prepare(
+              'SELECT * FROM match_results WHERE season = ? ' +
+                'ORDER BY played_at ASC, rowid ASC'
+            )
+            .all(season)
+        : this.db
+            .prepare(
+              'SELECT * FROM match_results ORDER BY played_at ASC, rowid ASC'
+            )
+            .all()
+    ) as unknown as MatchRow[];
+    const entryRows = this.db
+      .prepare('SELECT * FROM result_entries')
+      .all() as unknown as EntryRow[];
+    const entriesByMatch = new Map<string, RecordedMatch['entries']>();
+    for (const row of entryRows) {
+      const list = entriesByMatch.get(row.match_id) ?? [];
+      list.push({
+        handle: row.handle,
+        won: row.won === 1,
+        knockouts: row.knockouts,
+        deaths: row.deaths,
+        mmrBefore: row.mmr_before,
+        mmrAfter: row.mmr_after,
+      });
+      entriesByMatch.set(row.match_id, list);
+    }
+    return matchRows.map((row) => ({
+      id: row.id,
+      roomCode: row.room_code,
+      mapName: row.map_name,
+      mode: row.mode as RecordedMatch['mode'],
+      ranked: row.ranked === 1,
+      rated: row.rated === 1,
+      season: row.season,
+      playedAt: row.played_at,
+      entries: entriesByMatch.get(row.id) ?? [],
+    }));
+  }
+
+  // ── Season archive ───────────────────────────────────────────────
+
+  archiveStandings(
+    season: string,
+    standings: ArchivedStanding[],
+    archivedAt: string
+  ): void {
+    const insert = this.db.prepare(
+      'INSERT OR REPLACE INTO season_archive ' +
+        '(season, handle, mmr, wins, losses, knockouts, rated_matches, archived_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    this.db.exec('BEGIN');
+    try {
+      for (const s of standings) {
+        insert.run(
+          season,
+          s.handle,
+          s.mmr,
+          s.wins,
+          s.losses,
+          s.knockouts,
+          s.ratedMatches,
+          archivedAt
+        );
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  listArchived(season: string): ArchivedStanding[] {
+    const rows = this.db
+      .prepare(
+        'SELECT handle, mmr, wins, losses, knockouts, rated_matches ' +
+          'FROM season_archive WHERE season = ? ORDER BY mmr DESC'
+      )
+      .all(season) as unknown as Array<{
+      handle: string;
+      mmr: number;
+      wins: number;
+      losses: number;
+      knockouts: number;
+      rated_matches: number;
+    }>;
+    return rows.map((r) => ({
+      handle: r.handle,
+      mmr: r.mmr,
+      wins: r.wins,
+      losses: r.losses,
+      knockouts: r.knockouts,
+      ratedMatches: r.rated_matches,
+    }));
+  }
+}

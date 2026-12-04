@@ -14,7 +14,40 @@ import {
 } from '../game/types';
 import { MapEditor } from './MapEditor';
 
-export type StudioTab = 'editor' | 'profile' | 'replays';
+export type StudioTab = 'editor' | 'profile' | 'replays' | 'rankings';
+
+interface LeaderboardRow {
+  rank: number;
+  handle: string;
+  mmr: number;
+  tier: string;
+  wins: number;
+  losses: number;
+  knockouts: number;
+  ratedMatches: number;
+}
+
+interface WeeklyRow {
+  rank: number;
+  handle: string;
+  wins: number;
+  knockouts: number;
+  matches: number;
+}
+
+interface LeaderboardData {
+  season: string;
+  placementMatches: number;
+  global: LeaderboardRow[];
+  weekly: { mapName: string; entries: WeeklyRow[] };
+  self: {
+    ratedMatches: number;
+    placed: boolean;
+    matchesToPlacement: number;
+    rank: number | null;
+    mmr: number | null;
+  } | null;
+}
 
 interface StudioAndProfileModalProps {
   initialTab: StudioTab;
@@ -67,6 +100,30 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
     zoom: 1,
   });
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  // Rankings board (plan §6): read-only view of the server's board.
+  const [board, setBoard] = useState<LeaderboardData | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'rankings') return;
+    let cancelled = false;
+    setBoardError(null);
+    fetch(`/api/leaderboard?handle=${encodeURIComponent(profile.handle)}`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((data) => {
+        if (!cancelled) setBoard(data as LeaderboardData);
+      })
+      .catch(() => {
+        if (!cancelled) setBoardError('Could not load the ranking board.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, profile.handle]);
   const replayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const selectedReplay = replays.find((r) => r.id === selectedReplayId) ?? replays[0] ?? null;
@@ -208,6 +265,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                 ['editor', 'Map Studio'],
                 ['profile', 'Profile & Cosmetics'],
                 ['replays', `Replays (${replays.length})`],
+                ['rankings', 'Rankings'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -479,6 +537,153 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'rankings' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-white font-bold text-lg">
+                  Rankings — {board?.season ?? profile.season}
+                </h3>
+                <p className="text-xs text-slate-400 max-w-xl">
+                  Ratings come only from server-scored ranked matches with
+                  at least two humans. Finish{' '}
+                  {board?.placementMatches ?? 5} ranked matches to place on
+                  the global board.
+                </p>
+              </div>
+
+              {boardError && (
+                <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4 text-sm text-slate-300">
+                  {boardError}
+                </div>
+              )}
+
+              {board?.self && (
+                <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4 text-sm text-slate-300">
+                  <span className="text-white font-semibold">
+                    {profile.handle}
+                  </span>
+                  {board.self.placed ? (
+                    <>
+                      {' \u2014 ranked '}
+                      <span className="text-white font-semibold">
+                        #{board.self.rank}
+                      </span>
+                      {' at '}
+                      <span className="tabular-nums">
+                        {board.self.mmr} MMR
+                      </span>
+                      .
+                    </>
+                  ) : (
+                    <>
+                      {' \u2014 '}
+                      <span className="tabular-nums">
+                        {board.self.ratedMatches}
+                      </span>{' '}
+                      of {board.placementMatches} placement matches played
+                      {board.self.mmr !== null && (
+                        <>
+                          {' \u00b7 current rating '}
+                          <span className="tabular-nums">
+                            {board.self.mmr} MMR
+                          </span>
+                        </>
+                      )}
+                      .
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-7 rounded-xl bg-[#0E131E] border border-white/10 p-4">
+                  <h4 className="text-white font-semibold text-sm mb-3">
+                    Global board
+                  </h4>
+                  {board === null && !boardError ? (
+                    <p className="text-sm text-slate-400">Loading…</p>
+                  ) : board && board.global.length === 0 ? (
+                    <p className="text-sm text-slate-400">
+                      No placed players yet this season.
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      {board?.global.map((row) => (
+                        <div
+                          key={row.handle}
+                          className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${
+                            row.handle === profile.handle
+                              ? 'bg-[#FF4D3D]/15 text-white'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          <span className="w-8 font-bold tabular-nums">
+                            #{row.rank}
+                          </span>
+                          <span className="flex-1 font-semibold truncate">
+                            {row.handle}
+                          </span>
+                          <span className="hidden sm:inline text-xs text-slate-400">
+                            {row.tier}
+                          </span>
+                          <span className="tabular-nums font-semibold">
+                            {row.mmr}
+                          </span>
+                          <span className="tabular-nums text-xs text-slate-400">
+                            {row.wins}W–{row.losses}L · {row.knockouts}{' '}
+                            KO
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-5 rounded-xl bg-[#0E131E] border border-white/10 p-4">
+                  <h4 className="text-white font-semibold text-sm mb-1">
+                    Weekly seed board
+                  </h4>
+                  <p className="text-xs text-slate-400 mb-3">
+                    {board
+                      ? `Best rated results on ${board.weekly.mapName} this week.`
+                      : 'Best rated results on this week’s ranked map.'}
+                  </p>
+                  {board === null && !boardError ? (
+                    <p className="text-sm text-slate-400">Loading…</p>
+                  ) : board && board.weekly.entries.length === 0 ? (
+                    <p className="text-sm text-slate-400">
+                      No rated results on this week’s map yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      {board?.weekly.entries.map((row) => (
+                        <div
+                          key={row.handle}
+                          className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${
+                            row.handle === profile.handle
+                              ? 'bg-[#FF4D3D]/15 text-white'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          <span className="w-8 font-bold tabular-nums">
+                            #{row.rank}
+                          </span>
+                          <span className="flex-1 font-semibold truncate">
+                            {row.handle}
+                          </span>
+                          <span className="tabular-nums text-xs text-slate-400">
+                            {row.wins}W · {row.knockouts} KO ·{' '}
+                            {row.matches} played
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

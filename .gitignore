@@ -12,3 +12,8 @@ coverage/
 
 # Release archives at repo root
 /*.zip
+
+# Ranking database - live data, never commit (P2, 2026-12-04)
+.knob_ranking.sqlite
+.knob_ranking.sqlite-wal
+.knob_ranking.sqlite-shm

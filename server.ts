@@ -2,7 +2,7 @@ import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { BUILTIN_MAPS, getDailyChallengeMap, getWeeklyRankedMap } from './src/game/maps';
@@ -10,6 +10,15 @@ import { RoomMatch } from './src/game/matchroom';
 import { sanitizeInput } from './src/game/netmatch';
 import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
 import { mergeClientProfilePost } from './src/game/profile';
+import { RankingDb } from './src/game/rankingdb';
+import {
+  PLACEMENT_MATCHES,
+  buildGlobalBoard,
+  buildRecordedMatch,
+  buildWeeklyBoard,
+  softResetMmr,
+  summarizeHandle,
+} from './src/game/ranking';
 import { ArenaMap, LobbyRoomSummary, PlayerProfile, ReplayClip } from './src/game/types';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -60,6 +69,41 @@ function saveStore(data: StoreData): void {
 
 const store = loadStore();
 
+// ── Ranking store (plan §6): SQLite is the source of truth for
+// profiles, claim secrets and the append-only match record. The JSON
+// store keeps maps/replays/reports and, via saveStore, remains a full
+// backup export of the profile set.
+const DB_FILE =
+  process.env.KNOB_DB_FILE ||
+  path.resolve(process.cwd(), '.knob_ranking.sqlite');
+const rankingDb = new RankingDb(DB_FILE);
+
+if (rankingDb.countProfiles() === 0) {
+  const legacy = Object.values(store.profiles);
+  if (legacy.length > 0) {
+    for (const p of legacy) rankingDb.saveProfile(p);
+    for (const [handle, hash] of Object.entries(store.profileSecrets)) {
+      rankingDb.saveSecret(handle, hash);
+    }
+    console.log(
+      `Knob.io ranking store: migrated ${legacy.length} profile(s) from the JSON store`
+    );
+  }
+}
+store.profiles = rankingDb.loadProfiles();
+store.profileSecrets = rankingDb.loadSecrets();
+let seasonNow = rankingDb.currentSeason();
+
+function persistProfile(handle: string): void {
+  const p = store.profiles[handle];
+  if (p) rankingDb.saveProfile(p);
+}
+
+function persistSecret(handle: string): void {
+  const s = store.profileSecrets[handle];
+  if (s) rankingDb.saveSecret(handle, s);
+}
+
 function getOrCreateProfile(handle: string, region = 'NA-West'): PlayerProfile {
   const key = handle.trim() || 'Pilot';
   if (!store.profiles[key]) {
@@ -69,7 +113,7 @@ function getOrCreateProfile(handle: string, region = 'NA-West'): PlayerProfile {
       region,
       mmr: 1200,
       tier: computeRankTier(1200),
-      season: 'Season 1',
+      season: seasonNow,
       matchesPlayed: 0,
       wins: 0,
       totalKnockouts: 0,
@@ -88,6 +132,7 @@ function getOrCreateProfile(handle: string, region = 'NA-West'): PlayerProfile {
       mapStats: {},
     };
     saveStore(store);
+    persistProfile(key);
   }
   return store.profiles[key];
 }
@@ -172,6 +217,9 @@ interface LiveMatch {
   match: RoomMatch;
   simTimer: NodeJS.Timeout | null;
   snapTimer: NodeJS.Timeout | null;
+  /** Identity of this match in the append-only record (plan §6). */
+  matchId: string;
+  startedAt: string;
 }
 
 const roomMatches = new Map<string, LiveMatch>();
@@ -217,7 +265,13 @@ function startRoomMatch(room: LobbyRoomSummary): void {
     if (meta.roomCode === room.code) connected.add(meta.playerId);
   }
   const match = new RoomMatch(room, resolveRoomMap(room), connected);
-  const live: LiveMatch = { match, simTimer: null, snapTimer: null };
+  const live: LiveMatch = {
+    match,
+    simTimer: null,
+    snapTimer: null,
+    matchId: `m-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
+    startedAt: new Date().toISOString(),
+  };
   roomMatches.set(room.code, live);
 
   for (const seat of match.seats) {
@@ -250,6 +304,11 @@ function finishRoomMatch(code: string): void {
 
   const results = match.results ?? [];
   const humanCount = results.length;
+  // MMR is at stake only in a ranked room with at least two humans
+  // (plan §6); the record below carries that decision explicitly.
+  const rated = match.config.ranked && humanCount >= 2;
+  const mmrBeforeByHandle: Record<string, number> = {};
+  const mmrAfterByHandle: Record<string, number> = {};
   const mmrByHandle: Record<string, { delta: number; mmr: number }> = {};
 
   // The server is the only scorekeeper: stats and MMR are written here,
@@ -274,8 +333,10 @@ function finishRoomMatch(code: string): void {
     mapStat.knockouts += r.knockouts;
     profile.mapStats[match.state.map.name] = mapStat;
 
-    if (match.config.ranked && humanCount >= 2) {
+    if (rated) {
+      mmrBeforeByHandle[r.name] = profile.mmr;
       const next = updateMmr(profile.mmr, r.won, r.knockouts);
+      mmrAfterByHandle[r.name] = next;
       mmrByHandle[r.name] = { delta: next - profile.mmr, mmr: next };
       profile.mmr = next;
       profile.tier = computeRankTier(next);
@@ -283,6 +344,26 @@ function finishRoomMatch(code: string): void {
     store.profiles[profile.handle] = profile;
   }
   saveStore(store);
+  for (const r of results) persistProfile(r.name);
+
+  // Append-only match record (plan §6): written once, by the server,
+  // from the authoritative result — this is the ranking board's only
+  // source. recordMatch is idempotent on the match id.
+  rankingDb.recordMatch(
+    buildRecordedMatch({
+      id: live.matchId,
+      roomCode: code,
+      mapName: match.state.map.name,
+      mode: match.config.mode,
+      ranked: match.config.ranked,
+      rated,
+      season: seasonNow,
+      playedAt: new Date().toISOString(),
+      results,
+      mmrBeforeByHandle,
+      mmrAfterByHandle,
+    })
+  );
 
   const standings = match.state.players.map((p) => ({
     id: p.id,
@@ -371,6 +452,8 @@ async function startServer() {
     store.profileSecrets[handle] = hashClaimToken(token);
     getOrCreateProfile(handle);
     saveStore(store);
+    persistSecret(handle);
+    persistProfile(handle);
     res.json({ ok: true, handle, claimToken: token });
   });
 
@@ -411,7 +494,94 @@ async function startServer() {
     const updated = mergeClientProfilePost(current, incoming);
     store.profiles[updated.handle] = updated;
     saveStore(store);
+    persistProfile(updated.handle);
+    persistSecret(updated.handle);
     res.json(newClaimToken ? { ...updated, claimToken: newClaimToken } : updated);
+  });
+
+  // Ranking board (plan §6): a pure derivation from the recorded
+  // match log. Public to read — ratings are public — while every write
+  // path that feeds it stays server-side.
+  app.get('/api/leaderboard', (req, res) => {
+    const matches = rankingDb.listMatches(seasonNow);
+    const weeklyMap = getWeeklyRankedMap();
+    const handle =
+      typeof req.query.handle === 'string' ? req.query.handle : null;
+    res.json({
+      season: seasonNow,
+      placementMatches: PLACEMENT_MATCHES,
+      global: buildGlobalBoard(matches, seasonNow),
+      weekly: {
+        mapName: weeklyMap.name,
+        entries: buildWeeklyBoard(matches, weeklyMap.name),
+      },
+      self: handle ? summarizeHandle(matches, seasonNow, handle) : null,
+    });
+  });
+
+  // Season rollover (plan §6): archive the finished season's
+  // standings, soft-reset every MMR toward 1200, advance the season.
+  // Operator-only: the endpoint exists only when KNOB_ADMIN_TOKEN is
+  // configured, and demands it in the x-knob-admin header.
+  app.post('/api/admin/season/rollover', (req, res) => {
+    const adminToken = process.env.KNOB_ADMIN_TOKEN;
+    if (!adminToken) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const presented = Buffer.from(req.header('x-knob-admin') || '');
+    const expected = Buffer.from(adminToken);
+    if (
+      presented.length !== expected.length ||
+      !timingSafeEqual(presented, expected)
+    ) {
+      res.status(403).json({ error: 'Admin token required' });
+      return;
+    }
+    const nextSeason = String(
+      (req.body as { nextSeason?: string })?.nextSeason ?? ''
+    ).trim();
+    if (!nextSeason || nextSeason === seasonNow) {
+      res.status(400).json({ error: 'A new season name is required' });
+      return;
+    }
+    const finishedSeason = seasonNow;
+    const matches = rankingDb.listMatches(finishedSeason);
+    const ratedHandles = new Set<string>();
+    for (const m of matches) {
+      if (m.rated) for (const e of m.entries) ratedHandles.add(e.handle);
+    }
+    const standings = [...ratedHandles].map((h) => {
+      const s = summarizeHandle(matches, finishedSeason, h);
+      return {
+        handle: h,
+        mmr: s.mmr ?? 1200,
+        wins: s.wins,
+        losses: s.losses,
+        knockouts: s.knockouts,
+        ratedMatches: s.ratedMatches,
+      };
+    });
+    rankingDb.archiveStandings(
+      finishedSeason,
+      standings,
+      new Date().toISOString()
+    );
+    for (const p of Object.values(store.profiles)) {
+      p.mmr = softResetMmr(p.mmr);
+      p.tier = computeRankTier(p.mmr);
+      p.season = nextSeason;
+      rankingDb.saveProfile(p);
+    }
+    saveStore(store);
+    rankingDb.setSeason(nextSeason);
+    seasonNow = nextSeason;
+    res.json({
+      ok: true,
+      archivedSeason: finishedSeason,
+      season: nextSeason,
+      archived: standings.length,
+    });
   });
 
   app.get('/api/replays', (_req, res) => {
