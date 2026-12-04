@@ -86,3 +86,35 @@ monotonic in speed and saturating at the reference speed.
 ## Deploy
 
 _(deployment record appended below, as with chunk 2)_
+
+## Deployed — 2026-12-04
+
+Carried out 2026-12-04 (~12:20 UTC), following the chunk-2 pattern:
+
+- Pre-deploy backups (kept, per move-never-delete):
+  `/var/www/knob/dist.bak-20261204-p0chunk3` (the old dist,
+  `index-CtMmKq_m.js`) and `/var/www/knob/src.bak-20261204-p0chunk3`
+  (the four pre-existing source files that were overwritten;
+  `src/game/renderer.test.ts` is new and had no predecessor).
+- The five changed/new `src/` files were synced into `/var/www/knob`
+  (knob:knob, mode 640) with a byte-parity check against the repo,
+  and the fresh dist from the build above was installed in place of
+  the old one.
+- `knob.service` restarted (new MainPID 131148). Verified: service
+  active; `http://127.0.0.1:3007/` returns 200 and references
+  `index-BgEIFGCK.js`; the bundle served locally md5-matches the
+  repo build (40962f060ecfd6e7d2ba03a7e9facfc9); externally,
+  `https://knob.dtrh.net` returns 200, references the new bundle,
+  and the bundle fetched through Cloudflare md5-matches too. The
+  live store `.knob_store.json` was untouched (md5
+  fc5d51dfd84a732345a8cb188170a8f8, 13,506,780 bytes, mtime
+  unchanged).
+- One false start, recorded honestly: the first deploy attempt's
+  verification included `curl https://knob.dtrh.net` *from the Pi*,
+  which returned 000 and triggered a full rollback. Cause: the Pi
+  resolves its own hostname to ::1 (a local self-signed endpoint),
+  so that check can never pass from the Pi — the deploy itself was
+  healthy (all local checks green). The rollback restored the old
+  bundle cleanly, the check was moved off-Pi, and the second attempt
+  (above) succeeded. Lesson: verify this site's public face from
+  anywhere except the Pi itself.
