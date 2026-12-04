@@ -24,6 +24,10 @@ export const BASE_GRAVITY = DEFAULT_PHYSICS_CVARS.sv_gravity;
 export const CIRCLE_RADIUS = 22;
 export const MAX_PARTICLES = 240;
 export const MAX_SHOCKWAVES = 24;
+// Plan §4.4: rate at which knockback/bounce-chain overspeed above the
+// self-propelled soft cap bleeds back toward the cap (per second; the
+// excess halves roughly every 0.29 s).
+export const SOFT_CAP_RECOVERY_PER_SEC = 2.4;
 
 export interface PlayerSeed {
   id: string;
@@ -730,23 +734,31 @@ export function applyForcesAndAcceleration(
     const heavyMoveScale = p.isHeavy ? cv.sv_heavy_accel_mult : 1.0;
 
     if (dirX !== 0) {
-      // Self-propelled cap scales with analog magnitude; knockback may
-      // legitimately exceed it (the clamp only bites while accelerating
-      // in the same direction, exactly as before for digital input).
+      // Soft self-propelled cap (plan §4.4): acceleration falls off
+      // quadratically as along-direction speed approaches the cap, so
+      // top speed is approached asymptotically and never crossed under
+      // the player's own power (for every shipped preset, one step's
+      // delta is always smaller than the remaining headroom). Overspeed
+      // from knockback or a bounce chain is NOT clamped: own power adds
+      // nothing up there, and the excess bleeds back toward the cap
+      // exponentially while the player keeps pushing that way.
       const selfCap = effectiveMaxSpeed * moveMag;
-      const sameDir = dirX * p.vx > 0;
-      const reversing = dirX * p.vx < 0;
-      if (!sameDir || Math.abs(p.vx) < selfCap) {
+      const along = dirX * p.vx; // signed speed in the input direction
+      if (along > selfCap) {
+        const excess = along - selfCap;
+        p.vx = dirX * (selfCap + excess * Math.exp(-SOFT_CAP_RECOVERY_PER_SEC * dt));
+      } else {
+        const ratio = selfCap > 0 ? Math.max(0, along / selfCap) : 0;
+        const falloff = 1 - ratio * ratio;
+        const reversing = along < 0;
         p.vx +=
           dirX *
           moveAccel *
           heavyMoveScale *
           moveMag *
+          falloff *
           (reversing ? cv.sv_turnaround_boost : 1) *
           dt;
-        if (sameDir && Math.abs(p.vx) > selfCap) {
-          p.vx = dirX * selfCap;
-        }
       }
     }
 

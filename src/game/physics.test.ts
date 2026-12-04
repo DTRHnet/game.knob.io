@@ -5,6 +5,7 @@ import {
   createMatchState,
   filterProfanity,
   FIXED_PHYSICS_DT,
+  SOFT_CAP_RECOVERY_PER_SEC,
   stepMatch,
   stepMatchFixed,
   updateMmr,
@@ -844,6 +845,137 @@ test('analog moveX scales acceleration and the self-propelled speed cap', () => 
     });
   }
   assert.ok(override.p.vx > 20, `moveX should override left boolean, vx=${override.p.vx}`);
+});
+
+test('soft cap: self-propelled speed approaches sv_max_speed asymptotically and never crosses it', () => {
+  const wideMap = makeTestMap({
+    platforms: [
+      { id: 'floor', x: 640, y: 500, w: 1240, h: 30, angle: 0, material: 'standard', active: true },
+    ],
+  });
+  const state = createMatchState(wideMap, BASE_CONFIG, [
+    { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: DEFAULT_LOADOUT },
+  ]);
+  const p = state.players[0];
+  p.x = 120;
+  p.y = 463;
+  p.vx = 0;
+  p.vy = 0;
+  p.grounded = true;
+  const cap = state.cvars.sv_max_speed; // 410 in the base config
+
+  let prev = 0;
+  let atOneSec = 0;
+  for (let i = 0; i < 360; i++) {
+    stepMatch(state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, right: true } });
+    assert.ok(p.vx <= cap + 1e-9, `own power crossed the cap at step ${i}: ${p.vx} > ${cap}`);
+    assert.ok(p.vx >= prev - 0.01, `approach should be monotonic, step ${i}: ${prev} -> ${p.vx}`);
+    prev = p.vx;
+    if (i === 119) atOneSec = p.vx;
+  }
+  // The old hard clamp pinned speed at the cap after ~0.73 s of linear
+  // ramp. The asymptotic approach is well up the curve at 1 s but still
+  // visibly short of the cap, and within a few % of it after 3 s (the
+  // small remaining gap is the linear-damping equilibrium).
+  assert.ok(
+    atOneSec > cap * 0.8 && atOneSec < cap * 0.97,
+    `1 s approach should sit ~0.88x cap, got ${atOneSec}`
+  );
+  assert.ok(p.vx > cap * 0.96, `3 s approach should nearly reach the cap, got ${p.vx}`);
+});
+
+test('soft cap: knockback overspeed is not clamped and bleeds back toward the cap', () => {
+  const wideMap = makeTestMap({
+    platforms: [
+      { id: 'floor', x: 640, y: 500, w: 1240, h: 30, angle: 0, material: 'standard', active: true },
+    ],
+  });
+  const state = createMatchState(wideMap, BASE_CONFIG, [
+    { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: DEFAULT_LOADOUT },
+  ]);
+  const p = state.players[0];
+  p.x = 120;
+  p.y = 463;
+  p.vy = 0;
+  p.grounded = true;
+  const cap = state.cvars.sv_max_speed; // 410
+  p.vx = 800; // knockback: above the soft cap, below the global ceiling
+
+  let prev = p.vx;
+  let atHalfSec = 0;
+  for (let i = 0; i < 240; i++) {
+    stepMatch(state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, right: true } });
+    const excess = p.vx - cap;
+    // No snap and no wall: vx glides down toward the cap and settles
+    // into the same sub-cap equilibrium band as the from-rest approach
+    // (linear damping vs the asymptotic accel tail, ~0.98x cap). The
+    // first-step assertion above pins "no snap"; this pins "no cliff".
+    assert.ok(
+      excess > -cap * 0.06,
+      `overspeed should decay toward the cap, never fall off a cliff (step ${i}, vx=${p.vx})`
+    );
+    assert.ok(
+      p.vx <= prev + 0.01,
+      `own power must not add speed above the cap (step ${i}: ${prev} -> ${p.vx})`
+    );
+    if (i === 0) {
+      assert.ok(p.vx > 750, `no first-step snap: vx should still be ~792, got ${p.vx}`);
+    }
+    prev = p.vx;
+    if (i === 59) atHalfSec = p.vx;
+  }
+  // Excess decays at SOFT_CAP_RECOVERY_PER_SEC: after 0.5 s roughly
+  // exp(-1.2) ~ 30% of the original excess remains (plus a little help
+  // from linear damping); after 2 s vx hugs the cap from above.
+  const halfExcess = atHalfSec - cap;
+  assert.ok(
+    halfExcess > 40 && halfExcess < (800 - cap) * 0.36,
+    `0.5 s excess should be a shrinking tail, got ${halfExcess} (rate ${SOFT_CAP_RECOVERY_PER_SEC}/s)`
+  );
+  assert.ok(
+    p.vx < cap * 1.05 && p.vx > cap * 0.97,
+    `2 s decay should settle onto the cap, got ${p.vx}`
+  );
+});
+
+test('soft cap: when a bounce chain ends, speed above the base cap decays smoothly', () => {
+  const wideMap = makeTestMap({
+    platforms: [
+      { id: 'floor', x: 640, y: 500, w: 1240, h: 30, angle: 0, material: 'standard', active: true },
+    ],
+  });
+  const state = createMatchState(wideMap, BASE_CONFIG, [
+    { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: DEFAULT_LOADOUT },
+  ]);
+  const p = state.players[0];
+  p.x = 120;
+  p.y = 463;
+  p.vy = 0;
+  p.grounded = true;
+  const cap = state.cvars.sv_max_speed; // 410; chain of 8 raises it to ~754
+  p.bounceChain = 8;
+  p.vx = 700; // under the chain-raised cap, far above the base cap
+
+  stepMatch(state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, right: true } });
+  assert.ok(p.vx > 650, `chain speed should hold while the chain lives, got ${p.vx}`);
+
+  // Chain ends: the cap drops back to base and the overspeed must bleed
+  // off smoothly toward it instead of hitting a wall.
+  p.bounceChain = 0;
+  let prev = p.vx;
+  for (let i = 0; i < 240; i++) {
+    stepMatch(state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, right: true } });
+    assert.ok(
+      p.vx > cap * 0.94,
+      `decay should glide onto the base cap, never fall off a cliff (step ${i}, vx=${p.vx})`
+    );
+    assert.ok(p.vx <= prev + 0.01, `decay should be monotonic (step ${i}: ${prev} -> ${p.vx})`);
+    prev = p.vx;
+  }
+  assert.ok(
+    p.vx < cap * 1.05 && p.vx > cap * 0.97,
+    `2 s after the chain ends vx should hug the base cap, got ${p.vx}`
+  );
 });
 
 test('fixed-step accumulator keeps real time at low fps and counts deliberate drops', () => {
