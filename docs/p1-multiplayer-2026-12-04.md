@@ -123,9 +123,19 @@ applies to `match:input` only, which is the stream it was written for.
 - Live smoke against the deployed service (port 3007): two headless
   WS clients joined one room, both received `match:begin` and 105
   snapshots each in ~3.5 s with identical worlds. No rollback needed.
-- Live store untouched: `.knob_store.json` md5
-  `fc5d51dfd84a732345a8cb188170a8f8` before and after (the smoke ran
-  no profile posts and no match finished, so nothing wrote to it).
+- Live store at deploy time: `.knob_store.json` md5
+  `fc5d51dfd84a732345a8cb188170a8f8` before the deploy and still
+  unchanged after the smoke's snapshot phase. Addendum (16:08:34 UTC):
+  the smoke match did not end when the smoke clients disconnected —
+  both seats fell to AI after the grace period and the match played
+  out to its time limit, at which point the server recorded the
+  result (new `Alice`/`Bob` profiles, one casual match each, no MMR
+  movement) and saved the store, md5 becoming
+  `0c316513aa24f5a0c7c436fed52ed3c7`. That is the design working as
+  specified (a started match completes and is scored by the server;
+  per plan §5, leaving early does not dodge a result) — noted here
+  because it means a "store unchanged" claim only holds until the
+  first match finishes, by design.
 
 ## Known limits / what remains
 
