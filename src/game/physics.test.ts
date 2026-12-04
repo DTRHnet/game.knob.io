@@ -845,3 +845,77 @@ test('analog moveX scales acceleration and the self-propelled speed cap', () => 
   }
   assert.ok(override.p.vx > 20, `moveX should override left boolean, vx=${override.p.vx}`);
 });
+
+test('fixed-step accumulator keeps real time at low fps and counts deliberate drops', () => {
+  const mkState = () =>
+    createMatchState(makeTestMap(), BASE_CONFIG, [
+      { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: DEFAULT_LOADOUT },
+    ]);
+
+  // 10 fps frames: 0.1 s each must produce 12 steps each (120 in a second),
+  // where the old 8-substep cap + 0.05 s clamp silently ran at half speed.
+  {
+    const state = mkState();
+    const acc = { current: 0 };
+    const steps = { current: 0 };
+    const dropped = { current: 0 };
+    for (let i = 0; i < 10; i++) {
+      stepMatchFixed(state, 0.1, { p1: EMPTY_INPUT }, acc, {
+        stepCounterRef: steps,
+        droppedSecondsRef: dropped,
+      });
+    }
+    assert.equal(steps.current, 120);
+    assert.equal(dropped.current, 0);
+    assert.ok(acc.current < FIXED_PHYSICS_DT);
+  }
+
+  // A full 0.25 s frame slice runs the whole 30-step budget, nothing dropped.
+  {
+    const state = mkState();
+    const acc = { current: 0 };
+    const steps = { current: 0 };
+    const dropped = { current: 0 };
+    stepMatchFixed(state, 0.25, { p1: EMPTY_INPUT }, acc, {
+      stepCounterRef: steps,
+      droppedSecondsRef: dropped,
+    });
+    assert.equal(steps.current, 30);
+    assert.equal(dropped.current, 0);
+  }
+
+  // A 1 s hitch: only the 0.25 s slice is simulated; the other 0.75 s is
+  // dropped deliberately and counted, not silently lost.
+  {
+    const state = mkState();
+    const acc = { current: 0 };
+    const steps = { current: 0 };
+    const dropped = { current: 0 };
+    stepMatchFixed(state, 1.0, { p1: EMPTY_INPUT }, acc, {
+      stepCounterRef: steps,
+      droppedSecondsRef: dropped,
+    });
+    assert.equal(steps.current, 30);
+    assert.ok(Math.abs(dropped.current - 0.75) < 1e-9, `dropped=${dropped.current}`);
+  }
+
+  // Substep cap binds: 4 steps run, the remaining whole steps are dropped
+  // and counted, and only the sub-step remainder stays in the accumulator.
+  {
+    const state = mkState();
+    const acc = { current: 0 };
+    const steps = { current: 0 };
+    const dropped = { current: 0 };
+    stepMatchFixed(state, 0.25, { p1: EMPTY_INPUT }, acc, {
+      stepCounterRef: steps,
+      droppedSecondsRef: dropped,
+      maxSubsteps: 4,
+    });
+    assert.equal(steps.current, 4);
+    assert.ok(
+      Math.abs(dropped.current - 26 * FIXED_PHYSICS_DT) < 1e-9,
+      `dropped=${dropped.current}`
+    );
+    assert.ok(acc.current < FIXED_PHYSICS_DT, `acc remainder=${acc.current}`);
+  }
+});

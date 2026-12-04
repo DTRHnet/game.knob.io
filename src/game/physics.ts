@@ -458,9 +458,25 @@ export interface StepEvents {
   emotesFired: number;
 }
 
+/** Longest frame slice the fixed-step driver will consume at once (s). */
+export const MAX_FRAME_DT = 0.25;
+/** Spiral-of-death cap: at most this many 120 Hz steps per frame (30 = the full MAX_FRAME_DT slice). */
+export const MAX_FIXED_SUBSTEPS = 30;
+
 export interface FixedStepOptions {
   /** Total fixed steps run so far; incremented once per substep. Required for inputForStep timing. */
   stepCounterRef?: { current: number };
+  /** Override the per-frame substep cap (default MAX_FIXED_SUBSTEPS). */
+  maxSubsteps?: number;
+  /** Override the per-frame time slice cap (default MAX_FRAME_DT). */
+  maxFrameDt?: number;
+  /**
+   * Accumulates simulation seconds that were deliberately dropped to keep
+   * the sim real-time (frame slices beyond maxFrameDt, plus whole steps
+   * that did not fit under the substep cap). Dropped time is always
+   * counted here, never silently lost.
+   */
+  droppedSecondsRef?: { current: number };
   /**
    * Per-substep input provider (used with stepCounterRef): called once per
    * fixed step with the step index and its simulation start time in seconds,
@@ -488,11 +504,17 @@ export function stepMatchFixed(
     emotesFired: 0,
   };
 
-  const clampedDt = Math.min(Math.max(rawDt, 0), 0.05);
+  const maxFrameDt = options.maxFrameDt ?? MAX_FRAME_DT;
+  const maxSubsteps = options.maxSubsteps ?? MAX_FIXED_SUBSTEPS;
+
+  const clampedDt = Math.min(Math.max(rawDt, 0), maxFrameDt);
+  if (options.droppedSecondsRef && rawDt > maxFrameDt) {
+    options.droppedSecondsRef.current += rawDt - maxFrameDt;
+  }
   accumulatorRef.current += clampedDt;
 
   let substeps = 0;
-  while (accumulatorRef.current >= FIXED_PHYSICS_DT && substeps < 8) {
+  while (accumulatorRef.current >= FIXED_PHYSICS_DT && substeps < maxSubsteps) {
     const stepInputs =
       options.inputForStep && options.stepCounterRef
         ? options.inputForStep(
@@ -514,8 +536,16 @@ export function stepMatchFixed(
     if (options.stepCounterRef) options.stepCounterRef.current++;
   }
 
-  if (substeps >= 8 && accumulatorRef.current > FIXED_PHYSICS_DT * 2) {
-    accumulatorRef.current = 0;
+  // Deliberate drop: if whole steps remain that the substep cap would
+  // not let us run, discard exactly those whole steps (keeping the
+  // sub-step remainder so the accumulator phase is preserved) and count
+  // them in droppedSecondsRef. Previously the backlog was silently
+  // zeroed, so below ~66 fps the game ran in slow motion with no trace.
+  if (accumulatorRef.current >= FIXED_PHYSICS_DT) {
+    const droppedSteps = Math.floor(accumulatorRef.current / FIXED_PHYSICS_DT);
+    const droppedSec = droppedSteps * FIXED_PHYSICS_DT;
+    accumulatorRef.current -= droppedSec;
+    if (options.droppedSecondsRef) options.droppedSecondsRef.current += droppedSec;
   }
 
   return merged;
