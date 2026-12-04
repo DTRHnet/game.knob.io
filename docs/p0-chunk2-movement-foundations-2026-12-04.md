@@ -79,3 +79,29 @@ plan's priority order. Baseline before this chunk: 18/18 tests green
   src/game/input.test.ts` → 28 pass / 0 fail.
 - Typecheck used a temporary `node_modules` symlink to the deployed
   tree, removed afterwards; tree left clean.
+
+## Deployed — 2026-12-04
+
+The deploy step described above was carried out on 2026-12-04
+(12:04 UTC):
+
+- Pre-deploy backups (kept, per move-never-delete):
+  `/var/www/knob/dist.bak-20261204-p0chunk2` (the old dist,
+  `index-CJ9enyHG.js`) and `/var/www/knob/src.bak-20261204-p0chunk2`
+  (the seven pre-existing source files that were overwritten; the two
+  new files, `src/game/input.ts` and `src/game/input.test.ts`, had no
+  predecessor to back up).
+- Fresh `vite build` from this repo at 7557e5a. The build is
+  deterministic: it reproduced bundle `index-CtMmKq_m.js`
+  (md5 ce996fb3155189729e179c4e3caf7a39) and `index-BT1PpnY3.css`.
+  The nine changed/new `src/` files were synced into `/var/www/knob`
+  (knob:knob, mode 640), restoring deployed == repo source parity for
+  everything this chunk touched, and the new dist was installed in
+  place of the old one.
+- `knob.service` restarted (new MainPID 127678). Verified: service
+  active; `http://127.0.0.1:3007/` and `https://knob.dtrh.net` both
+  return 200 and serve the new bundle; the Snappy preset is present
+  in the served JS (the lobby-picker marker from `LobbyModal.tsx`);
+  the live store `.knob_store.json` was untouched (md5
+  fc5d51dfd84a732345a8cb188170a8f8, 13,506,780 bytes, mtime
+  unchanged). No rollback was needed.
