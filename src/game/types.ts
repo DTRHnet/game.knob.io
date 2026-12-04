@@ -476,6 +476,33 @@ export interface ReplayClip {
   frames: ReplayFrame[];
 }
 
+/**
+ * A server-recorded replay (plan §7-P3): the authoritative sim's own
+ * frames, sampled server-side and stored with the match record. The
+ * clip payload is the same ReplayClip shape the client recorder
+ * produces, so the existing replay viewer plays both unchanged.
+ */
+export interface ServerReplaySummary {
+  id: string;
+  roomCode: string;
+  mapName: string;
+  mode: GameMode;
+  ranked: boolean;
+  /** Whether the match actually moved ratings (>= 2 humans, ranked). */
+  rated: boolean;
+  playedAt: string;
+  durationSec: number;
+  winnerName: string | null;
+  /** Human handles that played (bots are in the clip's playerMeta). */
+  players: string[];
+  frameCount: number;
+}
+
+export interface ServerReplay {
+  summary: ServerReplaySummary;
+  clip: ReplayClip;
+}
+
 export interface MatchConfig {
   mode: GameMode;
   advancedPhysics: boolean;
@@ -563,4 +590,9 @@ export interface LobbyRoomSummary {
   isPrivate: boolean;
   players: Array<{ id: string; name: string; color: string; ready: boolean }>;
   chat: Array<{ id: string; sender: string; text: string; time: string }>;
+  /** Decoration added by GET /api/lobbies (plan §7-P3): a match is
+   *  running in this room right now, so it can be spectated. */
+  live?: boolean;
+  /** Decoration added by GET /api/lobbies: current spectator count. */
+  spectatorCount?: number;
 }

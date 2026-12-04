@@ -11,7 +11,7 @@
  * regenerate it locally from the shared physics module.
  */
 import type { StepEvents } from './physics';
-import type { MatchState, PlayerInput } from './types';
+import type { MatchState, PlayerInput, ReplayFrame } from './types';
 
 export interface NetPlayerSnapshot {
   id: string;
@@ -160,6 +160,39 @@ export function buildSnapshot(
     })),
     zones: state.zones.map((z) => ({ id: z.id, currentActive: z.currentActive })),
     events,
+  };
+}
+
+/**
+ * Sample one ReplayFrame from an authoritative state — the server-side
+ * twin of the sampling the client recorder does in App.tsx, with the
+ * same fields and rounding, so a server replay and a client clip are
+ * interchangeable in the replay viewer (plan §7-P3). The server samples
+ * its own sim, which is what makes these replays trustworthy: no client
+ * was involved in producing them.
+ */
+export function buildReplayFrame(state: MatchState): ReplayFrame {
+  return {
+    time: state.timeElapsed,
+    hazardLevel: state.hazardRiseY,
+    survivalRadius: state.survivalRadius,
+    flagX: state.flagX,
+    flagY: state.flagY,
+    players: state.players.map((pl) => ({
+      id: pl.id,
+      x: Math.round(pl.x),
+      y: Math.round(pl.y),
+      vx: Math.round(pl.vx),
+      vy: Math.round(pl.vy),
+      isHeavy: pl.isHeavy,
+      alive: pl.alive,
+      stocks: pl.stocks,
+      angle: Number(pl.angle.toFixed(2)),
+      knobAngle: Number(pl.knobAngle.toFixed(2)),
+      objectiveScore: Number(pl.objectiveScore.toFixed(1)),
+      hasFlag: pl.hasFlag,
+      calloutText: pl.calloutText,
+    })),
   };
 }
 

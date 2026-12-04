@@ -13,7 +13,7 @@
  * Uses Node's built-in node:sqlite (Node >= 22.5) — no native deps.
  */
 import { DatabaseSync } from 'node:sqlite';
-import type { PlayerProfile } from './types';
+import type { PlayerProfile, ServerReplay, ServerReplaySummary } from './types';
 import { DEFAULT_SEASON, type RecordedMatch } from './ranking';
 
 export interface ArchivedStanding {
@@ -45,6 +45,9 @@ interface EntryRow {
   mmr_before: number | null;
   mmr_after: number | null;
 }
+
+/** How many server replays are kept (newest first). */
+export const MAX_SERVER_REPLAYS = 20;
 
 export class RankingDb {
   private db: DatabaseSync;
@@ -98,6 +101,12 @@ export class RankingDb {
         rated_matches INTEGER NOT NULL,
         archived_at TEXT NOT NULL,
         PRIMARY KEY (season, handle)
+      );
+      CREATE TABLE IF NOT EXISTS match_replays (
+        id TEXT PRIMARY KEY,
+        played_at TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        payload TEXT NOT NULL
       );
     `);
   }
@@ -348,5 +357,60 @@ export class RankingDb {
       knockouts: r.knockouts,
       ratedMatches: r.rated_matches,
     }));
+  }
+
+  // ── Server replays (plan §7-P3) ────────────────────────────────────
+  // The authoritative sim's own recorded frames for finished matches,
+  // stored next to the match record they belong to (same match id).
+  // Retention is a ring: only the newest MAX_SERVER_REPLAYS survive —
+  // replays are a viewing feature, not an archive; the match record
+  // itself is kept forever.
+
+  /**
+   * Store one finished match's replay. Idempotent on the match id,
+   * like recordMatch. Prunes older replays beyond the retention ring.
+   */
+  saveServerReplay(replay: ServerReplay): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO match_replays (id, played_at, summary, payload) ' +
+          'VALUES (?, ?, ?, ?)'
+      )
+      .run(
+        replay.summary.id,
+        replay.summary.playedAt,
+        JSON.stringify(replay.summary),
+        JSON.stringify(replay)
+      );
+    this.db
+      .prepare(
+        'DELETE FROM match_replays WHERE id NOT IN ' +
+          '(SELECT id FROM match_replays ORDER BY played_at DESC, rowid DESC LIMIT ?)'
+      )
+      .run(MAX_SERVER_REPLAYS);
+  }
+
+  /** Newest-first summaries (no frame payloads — those are per-id). */
+  listServerReplaySummaries(limit = MAX_SERVER_REPLAYS): ServerReplaySummary[] {
+    const rows = this.db
+      .prepare(
+        'SELECT summary FROM match_replays ORDER BY played_at DESC, rowid DESC LIMIT ?'
+      )
+      .all(limit) as unknown as Array<{ summary: string }>;
+    return rows.map((r) => JSON.parse(r.summary) as ServerReplaySummary);
+  }
+
+  getServerReplay(id: string): ServerReplay | null {
+    const row = this.db
+      .prepare('SELECT payload FROM match_replays WHERE id = ?')
+      .get(id) as { payload: string } | undefined;
+    return row ? (JSON.parse(row.payload) as ServerReplay) : null;
+  }
+
+  countServerReplays(): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM match_replays')
+      .get() as { n: number };
+    return Number(row.n);
   }
 }

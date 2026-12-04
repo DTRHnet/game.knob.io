@@ -28,8 +28,9 @@ import {
   stepMatchFixed,
   type StepEvents,
 } from './game/physics';
-import { InputQueue, shapeAnalog } from './game/input';
+import { EMPTY_INPUT, InputQueue, shapeAnalog } from './game/input';
 import { NetClient } from './game/netclient';
+import type { NetSnapshot } from './game/netmatch';
 import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
 import {
   ArcadeModifier,
@@ -135,6 +136,7 @@ export default function App() {
 
   const [muted, setMuted] = useState(false);
   const [spectatorMode, setSpectatorMode] = useState(false);
+  const [queueSearching, setQueueSearching] = useState(false);
   const [touchControlsEnabled, setTouchControlsEnabled] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false
   );
@@ -202,6 +204,10 @@ export default function App() {
   const netInputSeqRef = useRef<number>(0);
   const netSendAccumRef = useRef<number>(0);
   const netOverHandledRef = useRef<boolean>(false);
+  /** True while this client is spectating a server match (plan §7-P3):
+   *  it holds no seat, sends no inputs, and its NetClient self id
+   *  matches no player, so snapshots alone drive the render state. */
+  const netSpectatingRef = useRef<boolean>(false);
   const spectatorRef = useRef<boolean>(false);
   const modalOpenRef = useRef<boolean>(false);
   const profileRef = useRef<PlayerProfile>(DEFAULT_PROFILE);
@@ -283,6 +289,7 @@ export default function App() {
 
   const startShowcaseMatch = useCallback(
     (mapToUse: ArenaMap) => {
+      netSpectatingRef.current = false;
       netClientRef.current = null;
       netSelfIdRef.current = null;
       physicsAccumRef.current = 0;
@@ -396,12 +403,15 @@ export default function App() {
   // already built this exact state; we recreate it locally purely as the
   // render/prediction surface and let NetClient rebase it on snapshots.
   const startNetMatch = useCallback(
-    (begin: {
-      map: ArenaMap;
-      config: MatchConfig;
-      seeds: PlayerSeed[];
-      selfPlayerId: string;
-    }) => {
+    (
+      begin: {
+        map: ArenaMap;
+        config: MatchConfig;
+        seeds: PlayerSeed[];
+        selfPlayerId: string;
+      },
+      spectating = false
+    ) => {
       const st = createMatchState(begin.map, begin.config, begin.seeds);
       physicsAccumRef.current = 0;
       inputQueueRef.current.reset();
@@ -413,11 +423,13 @@ export default function App() {
       netInputSeqRef.current = 0;
       netSendAccumRef.current = 0;
       netOverHandledRef.current = false;
+      netSpectatingRef.current = spectating;
       matchRef.current = st;
       replayFramesRef.current = [];
       replaySampleAccumRef.current = 0;
       camRef.current = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2, zoom: 1 };
-      setSpectatorMode(false);
+      // Spectating starts in follow-cam: there is no own knob to watch.
+      setSpectatorMode(spectating);
       setMatchResult(null);
       setLobbyOpen(false);
       setStudioOpen(false);
@@ -682,9 +694,11 @@ export default function App() {
           const selfPlayer = st.players.find(
             (p) => p.id === netSelfIdRef.current
           );
-          const ownInput = buildHumanInput(selfPlayer, now);
+          const ownInput = netSpectatingRef.current
+            ? EMPTY_INPUT
+            : buildHumanInput(selfPlayer, now);
           netSendAccumRef.current += dt;
-          if (netSendAccumRef.current >= 1 / 30) {
+          if (!netSpectatingRef.current && netSendAccumRef.current >= 1 / 30) {
             netSendAccumRef.current = 0;
             netInputSeqRef.current += 1;
             wsRef.current?.send(
@@ -954,55 +968,131 @@ export default function App() {
     };
   }, [lobbyOpen, studioOpen, startPlayMatch, latchInputSnapshot]);
 
-  // WebSocket Room Connector
-  const connectToRoomWs = useCallback((code: string) => {
-    if (wsRef.current) {
-      wsRef.current.close();
-    }
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      setWsConnected(true);
-      ws.send(
-        JSON.stringify({
-          type: 'lobby:join',
-          code,
-          name: profileRef.current.handle,
-          color: profileRef.current.loadout.color,
-        })
-      );
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data as string);
-        if (msg.type === 'lobby:state' && msg.room) {
-          setActiveRoom(msg.room);
-        } else if (msg.type === 'lobby:started') {
-          // The server follows this with a match:begin per seated
-          // player; the match itself is server-run now (plan §5), so
-          // there is nothing local to start here.
-        } else if (msg.type === 'match:begin' && msg.map && msg.config && msg.seeds) {
-          startNetMatch({
+  // One message dispatch for every socket flavour (room, spectate,
+  // queue): the server speaks the same protocol on all of them, and a
+  // queue socket becomes the match socket when a group forms.
+  const handleWsMessage = useCallback(
+    (msg: { type: string } & Record<string, any>) => {
+      if (msg.type === 'lobby:state' && msg.room) {
+        setActiveRoom(msg.room as LobbyRoomSummary);
+      } else if (msg.type === 'lobby:started') {
+        // The server follows this with a match:begin per seated
+        // player; the match itself is server-run now (plan §5), so
+        // there is nothing local to start here.
+      } else if (msg.type === 'queue:waiting') {
+        setQueueSearching(true);
+      } else if (msg.type === 'queue:matched' && msg.room) {
+        setQueueSearching(false);
+        setActiveRoom(msg.room as LobbyRoomSummary);
+      } else if (msg.type === 'match:begin' && msg.map && msg.config && msg.seeds) {
+        startNetMatch(
+          {
             map: msg.map as ArenaMap,
             config: msg.config as MatchConfig,
             seeds: msg.seeds as PlayerSeed[],
             selfPlayerId: String(msg.selfPlayerId),
-          });
-        } else if (msg.type === 'match:snapshot' && msg.snapshot) {
-          netClientRef.current?.pushSnapshot(msg.snapshot, performance.now());
-        } else if (msg.type === 'match:over') {
-          finalizeNetMatch(msg);
-        }
-      } catch {
-        // Ignore malformed frame
+          },
+          msg.spectating === true
+        );
+      } else if (msg.type === 'match:snapshot' && msg.snapshot) {
+        netClientRef.current?.pushSnapshot(
+          msg.snapshot as NetSnapshot,
+          performance.now()
+        );
+      } else if (msg.type === 'match:over') {
+        finalizeNetMatch(
+          msg as unknown as Parameters<typeof finalizeNetMatch>[0]
+        );
       }
-    };
-    ws.onclose = () => {
-      setWsConnected(false);
-    };
-  }, [startNetMatch, finalizeNetMatch]);
+    },
+    [startNetMatch, finalizeNetMatch]
+  );
+
+  const openSocket = useCallback(
+    (onOpen: (ws: WebSocket) => void) => {
+      if (wsRef.current) {
+        wsRef.current.close();
+      }
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        setWsConnected(true);
+        onOpen(ws);
+      };
+      ws.onmessage = (ev) => {
+        try {
+          handleWsMessage(JSON.parse(ev.data as string));
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+      ws.onclose = () => {
+        setWsConnected(false);
+        setQueueSearching(false);
+      };
+    },
+    [handleWsMessage]
+  );
+
+  const connectToRoomWs = useCallback(
+    (code: string) => {
+      openSocket((ws) => {
+        ws.send(
+          JSON.stringify({
+            type: 'lobby:join',
+            code,
+            name: profileRef.current.handle,
+            color: profileRef.current.loadout.color,
+          })
+        );
+      });
+    },
+    [openSocket]
+  );
+
+  // Spectate a room's live match (plan §7-P3): same socket, different
+  // first message — the server attaches us to the room's broadcasts
+  // without giving us a seat.
+  const connectSpectateWs = useCallback(
+    (code: string) => {
+      openSocket((ws) => {
+        ws.send(
+          JSON.stringify({
+            type: 'match:spectate',
+            code,
+            name: profileRef.current.handle,
+          })
+        );
+      });
+    },
+    [openSocket]
+  );
+
+  // Join the public matchmaking queue (plan §7-P3). This socket stays
+  // up through the formed match: when a group forms, the server moves
+  // the connection into the queue room and starts the match on it.
+  const connectQueueWs = useCallback(
+    (ranked: boolean) => {
+      setQueueSearching(true);
+      openSocket((ws) => {
+        ws.send(
+          JSON.stringify({
+            type: 'queue:join',
+            ranked,
+            name: profileRef.current.handle,
+            region: profileRef.current.region,
+          })
+        );
+      });
+    },
+    [openSocket]
+  );
+
+  const handleCancelQueue = useCallback(() => {
+    setQueueSearching(false);
+    wsRef.current?.send(JSON.stringify({ type: 'queue:leave' }));
+  }, []);
 
   const handleCreateLobby = async (opts: { isPrivate: boolean; name: string }) => {
     const res = await fetch('/api/lobbies', {
@@ -1023,24 +1113,6 @@ export default function App() {
     const room = (await res.json()) as LobbyRoomSummary;
     setActiveRoom(room);
     connectToRoomWs(room.code);
-  };
-
-  const handleMatchmake = async () => {
-    const res = await fetch('/api/matchmake', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        region: profile.region,
-        mmr: profile.mmr,
-        ranked: rankedQueue,
-        handle: profile.handle,
-      }),
-    });
-    const data = await res.json();
-    if (data?.room) {
-      setActiveRoom(data.room);
-      connectToRoomWs(data.room.code);
-    }
   };
 
   const handleSaveProfile = async (patch: Partial<PlayerProfile>) => {
@@ -1198,7 +1270,10 @@ export default function App() {
           onSelectArcadeModifier={setArcadeModifier}
           onCreateLobby={handleCreateLobby}
           onJoinLobby={(code) => connectToRoomWs(code)}
-          onMatchmake={handleMatchmake}
+          onFindMatch={() => connectQueueWs(rankedQueue)}
+          onCancelMatchmake={handleCancelQueue}
+          matchmaking={queueSearching}
+          onSpectateLobby={(code) => connectSpectateWs(code)}
           onSendChat={(text) =>
             wsRef.current?.send(JSON.stringify({ type: 'lobby:chat', text }))
           }

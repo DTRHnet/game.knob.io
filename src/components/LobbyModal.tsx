@@ -28,7 +28,10 @@ interface LobbyModalProps {
   onSelectArcadeModifier: (mod: ArcadeModifier) => void;
   onCreateLobby: (opts: { isPrivate: boolean; name: string }) => Promise<void>;
   onJoinLobby: (code: string) => void;
-  onMatchmake: () => Promise<void>;
+  onFindMatch: () => void;
+  onCancelMatchmake: () => void;
+  matchmaking: boolean;
+  onSpectateLobby: (code: string) => void;
   onSendChat: (text: string) => void;
   onKickPlayer: (playerId: string) => void;
   onReportPlayer: (target: string) => Promise<void>;
@@ -55,7 +58,10 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   onSelectArcadeModifier,
   onCreateLobby,
   onJoinLobby,
-  onMatchmake,
+  onFindMatch,
+  onCancelMatchmake,
+  matchmaking,
+  onSpectateLobby,
   onSendChat,
   onKickPlayer,
   onReportPlayer,
@@ -328,15 +334,28 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={async () => {
-                  await onMatchmake();
-                  setStatusNotice(`Matched in ${profile.region} (${profile.tier} queue)`);
+                onClick={() => {
+                  if (matchmaking) {
+                    onCancelMatchmake();
+                    setStatusNotice('Left the matchmaking queue.');
+                  } else {
+                    onFindMatch();
+                    setStatusNotice(
+                      rankedQueue
+                        ? 'In the ranked queue — a match forms once 2+ players are in your MMR window (it widens the longer you wait).'
+                        : 'In the quick play queue — a match forms at 2+ players, or solo against bots after a short wait.'
+                    );
+                  }
                 }}
                 className="flex-1 py-2.5 px-4 rounded-lg bg-[#FF4D3D] hover:bg-[#ff6152] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
               >
-                Find Skill + Region Match
+                {matchmaking ? 'Searching… Cancel Queue' : 'Find Match (Public Queue)'}
               </button>
             </div>
+            <p className="text-[11px] text-slate-500 -mt-2">
+              One server hosts every match (Ontario, Canada) — regions are
+              labels only, and the queue pools everyone together.
+            </p>
 
             {statusNotice && (
               <div className="text-xs text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 rounded-lg px-3 py-2">
@@ -487,15 +506,30 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                         <div className="text-xs font-semibold text-white truncate">{l.name}</div>
                         <div className="text-[11px] text-slate-400">
                           {l.region} · {l.mode.toUpperCase()} · {l.playerCount}/{l.maxPlayers}
+                          {l.live && (
+                            <span className="text-rose-400 font-semibold"> · LIVE</span>
+                          )}
+                          {l.spectatorCount ? ` · ${l.spectatorCount} watching` : ''}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onJoinLobby(l.code)}
-                        className="px-3 py-1.5 rounded bg-[#1F293D] hover:bg-[#2a3752] text-xs font-semibold text-white cursor-pointer shrink-0"
-                      >
-                        Join
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {l.live && (
+                          <button
+                            type="button"
+                            onClick={() => onSpectateLobby(l.code)}
+                            className="px-3 py-1.5 rounded bg-[#3B2F10] hover:bg-[#54420F] text-xs font-semibold text-amber-300 cursor-pointer"
+                          >
+                            Watch
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onJoinLobby(l.code)}
+                          className="px-3 py-1.5 rounded bg-[#1F293D] hover:bg-[#2a3752] text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Join
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

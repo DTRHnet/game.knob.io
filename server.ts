@@ -7,7 +7,8 @@ import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { BUILTIN_MAPS, getDailyChallengeMap, getWeeklyRankedMap } from './src/game/maps';
 import { RoomMatch } from './src/game/matchroom';
-import { sanitizeInput } from './src/game/netmatch';
+import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
+import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
 import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
 import { mergeClientProfilePost } from './src/game/profile';
 import { RankingDb } from './src/game/rankingdb';
@@ -19,7 +20,7 @@ import {
   softResetMmr,
   summarizeHandle,
 } from './src/game/ranking';
-import { ArenaMap, LobbyRoomSummary, PlayerProfile, ReplayClip } from './src/game/types';
+import { ArenaMap, LobbyRoomSummary, PlayerProfile, ReplayClip, ReplayFrame, ServerReplaySummary } from './src/game/types';
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_FILE = path.resolve(process.cwd(), '.knob_store.json');
@@ -190,6 +191,10 @@ interface ClientMeta {
   playerId: string;
   playerName: string;
   lastMsgTime: number;
+  /** Spectators share the room's broadcasts but hold no seat: they are
+   *  never in room.players, their inputs reach no seat, and no result
+   *  is ever written for them (plan §7-P3). */
+  spectating: boolean;
 }
 
 const wsClients = new Map<WebSocket, ClientMeta>();
@@ -211,6 +216,22 @@ function sendToConn(connId: string, payload: unknown): void {
   }
 }
 
+function metaByConnId(connId: string): ClientMeta | undefined {
+  for (const meta of wsClients.values()) {
+    if (meta.playerId === connId) return meta;
+  }
+  return undefined;
+}
+
+/** Live spectator connections attached to a room (plan §7-P3). */
+function spectatorCount(code: string): number {
+  let n = 0;
+  for (const meta of wsClients.values()) {
+    if (meta.roomCode === code && meta.spectating) n += 1;
+  }
+  return n;
+}
+
 // ── Server-authoritative room matches (plan §5) ──────────────────────
 
 interface LiveMatch {
@@ -220,6 +241,10 @@ interface LiveMatch {
   /** Identity of this match in the append-only record (plan §6). */
   matchId: string;
   startedAt: string;
+  /** Server replay recording (plan §7-P3): frames sampled from the
+   *  authoritative state at ~15 Hz while the match runs. */
+  replayFrames: ReplayFrame[];
+  snapCount: number;
 }
 
 const roomMatches = new Map<string, LiveMatch>();
@@ -237,7 +262,8 @@ function sendMatchBegin(
   live: LiveMatch,
   seatConnId: string,
   stateId: string,
-  withSnapshot = false
+  withSnapshot = false,
+  spectating = false
 ): void {
   const { match } = live;
   sendToConn(seatConnId, {
@@ -247,6 +273,7 @@ function sendMatchBegin(
     config: match.config,
     seeds: match.seeds,
     selfPlayerId: stateId,
+    spectating,
   });
   if (withSnapshot) {
     // Rejoining mid-match: hand over the current truth immediately,
@@ -271,11 +298,19 @@ function startRoomMatch(room: LobbyRoomSummary): void {
     snapTimer: null,
     matchId: `m-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
     startedAt: new Date().toISOString(),
+    replayFrames: [],
+    snapCount: 0,
   };
   roomMatches.set(room.code, live);
 
   for (const seat of match.seats) {
     if (seat.connected) sendMatchBegin(room.code, live, seat.connId, seat.stateId);
+  }
+  // Spectators who attached before the start watch from tick 0.
+  for (const meta of wsClients.values()) {
+    if (meta.roomCode === room.code && meta.spectating) {
+      sendMatchBegin(room.code, live, meta.playerId, '', false, true);
+    }
   }
 
   let last = Date.now();
@@ -288,6 +323,13 @@ function startRoomMatch(room: LobbyRoomSummary): void {
   }, 8);
   live.snapTimer = setInterval(() => {
     broadcastRoom(room.code, { type: 'match:snapshot', snapshot: match.takeSnapshot() });
+    // Server replay (plan §7-P3): sample the authoritative state at
+    // ~15 Hz (every second snapshot). The cap keeps a pathological
+    // match from recording without bound; real matches end by 120 s.
+    live.snapCount += 1;
+    if (live.snapCount % 2 === 0 && live.replayFrames.length < 3600) {
+      live.replayFrames.push(buildReplayFrame(match.state));
+    }
   }, 33);
 }
 
@@ -365,6 +407,45 @@ function finishRoomMatch(code: string): void {
     })
   );
 
+  // Server replay (plan §7-P3): the recording the sim's own frames
+  // made while the match ran, stored under the same match id as the
+  // record above. A final frame pins the replay to the true end state.
+  live.replayFrames.push(buildReplayFrame(match.state));
+  if (live.replayFrames.length > 0) {
+    const summary: ServerReplaySummary = {
+      id: live.matchId,
+      roomCode: code,
+      mapName: match.state.map.name,
+      mode: match.config.mode,
+      ranked: match.config.ranked,
+      rated,
+      playedAt: live.startedAt,
+      durationSec: Math.round(match.state.timeElapsed),
+      winnerName: match.state.winnerName,
+      players: results.map((r) => r.name),
+      frameCount: live.replayFrames.length,
+    };
+    rankingDb.saveServerReplay({
+      summary,
+      clip: {
+        id: live.matchId,
+        title: `${match.state.map.name} · ${match.config.mode.toUpperCase()}`,
+        mapName: match.state.map.name,
+        mode: match.config.mode,
+        createdAt: live.startedAt,
+        durationSec: summary.durationSec,
+        winnerName: match.state.winnerName ?? 'Draw',
+        playerMeta: match.state.players.map((pl) => ({
+          id: pl.id,
+          name: pl.name,
+          loadout: pl.loadout,
+          team: pl.team,
+        })),
+        frames: live.replayFrames,
+      },
+    });
+  }
+
   const standings = match.state.players.map((p) => ({
     id: p.id,
     name: p.name,
@@ -389,9 +470,107 @@ function finishRoomMatch(code: string): void {
     });
   }
 
+  for (const meta of wsClients.values()) {
+    if (meta.roomCode === code && meta.spectating) {
+      sendToConn(meta.playerId, {
+        type: 'match:over',
+        code,
+        winnerId: match.state.winnerId,
+        winnerName: match.state.winnerName,
+        winReason: match.state.winReason,
+        standings,
+        mmr: {},
+        profile: null,
+        spectated: true,
+      });
+    }
+  }
+
   const room = lobbies.get(code);
   if (room) broadcastRoom(code, { type: 'lobby:state', room });
 }
+
+// ── Public matchmaking queue (plan §7-P3) ──────────────────────────
+// Replaces the old POST /api/matchmake stub, which invented a room on
+// the spot and called it a match. Now: players queue over the same
+// WebSocket they will play on; the pure MatchmakingQueue decides when
+// a group forms; the server builds a real room from the group and
+// starts a real match in it. Ranked groups are classic on Glacier
+// Spire and casual groups are arcade on Factory Belts — the same
+// shapes the stub used to fabricate, now with actual opponents. Bots
+// backfill the remaining seats inside RoomMatch, as in P1.
+
+const matchmaking = new MatchmakingQueue();
+
+function formQueuedMatch(group: QueueEntry[]): void {
+  const ranked = group[0].ranked;
+  const anchor = group[0];
+  let code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
+  while (lobbies.has(code)) {
+    code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
+  }
+  const room: LobbyRoomSummary = {
+    code,
+    name: ranked ? 'Ranked Queue — Classic' : 'Quick Play — Arcade',
+    host: anchor.handle,
+    region: anchor.region,
+    skillRange: ranked ? 'Skill Matched' : 'Open / Casual',
+    mode: ranked ? 'classic' : 'arcade',
+    mapId: ranked ? 'glacier-spire' : 'factory-belts',
+    mapName: ranked ? 'Glacier Spire' : 'Factory Belts',
+    advancedPhysics: false,
+    ranked,
+    playerCount: group.length,
+    maxPlayers: 4,
+    isPrivate: false,
+    players: group.map((e) => ({
+      id: e.connId,
+      name: e.handle,
+      color: e.color,
+      ready: true,
+    })),
+    chat: [
+      {
+        id: `q-${Date.now()}`,
+        sender: 'System',
+        text: ranked
+          ? 'Ranked queue match formed. Ratings are on the line.'
+          : 'Quick play match formed.',
+        time: new Date().toTimeString().slice(0, 5),
+      },
+    ],
+  };
+  lobbies.set(code, room);
+
+  for (const e of group) {
+    const meta = metaByConnId(e.connId);
+    if (!meta) continue;
+    meta.roomCode = code;
+    meta.spectating = false;
+    meta.ws.send(JSON.stringify({ type: 'queue:matched', room }));
+    meta.ws.send(
+      JSON.stringify({ type: 'lobby:state', room, selfId: meta.playerId })
+    );
+  }
+  broadcastRoom(code, { type: 'lobby:started', room });
+  startRoomMatch(room);
+}
+
+// One tick per second: form what can be formed, then tell everyone
+// still waiting where they stand.
+setInterval(() => {
+  for (const group of matchmaking.poll(Date.now())) {
+    formQueuedMatch(group);
+  }
+  for (const e of matchmaking.entries()) {
+    sendToConn(e.connId, {
+      type: 'queue:waiting',
+      ranked: e.ranked,
+      position: matchmaking.positionOf(e.connId),
+      poolSize: matchmaking.poolSize(e.ranked),
+    });
+  }
+}, 1000);
 
 async function startServer() {
   const app = express();
@@ -600,8 +779,30 @@ async function startServer() {
     res.json({ ok: true, id: clip.id });
   });
 
+  // Server replays (plan §7-P3): recorded by the authoritative sim
+  // itself, so — unlike the client clips above — no client produced
+  // or could edit them. Summaries are cheap; frames come per id.
+  app.get('/api/replays/server', (_req, res) => {
+    res.json(rankingDb.listServerReplaySummaries());
+  });
+
+  app.get('/api/replays/server/:id', (req, res) => {
+    const replay = rankingDb.getServerReplay(req.params.id);
+    if (!replay) {
+      res.status(404).json({ error: 'Replay not found' });
+      return;
+    }
+    res.json(replay);
+  });
+
   app.get('/api/lobbies', (_req, res) => {
-    const list = Array.from(lobbies.values()).filter((l) => !l.isPrivate);
+    const list = Array.from(lobbies.values())
+      .filter((l) => !l.isPrivate)
+      .map((l) => ({
+        ...l,
+        live: roomMatches.has(l.code),
+        spectatorCount: spectatorCount(l.code),
+      }));
     res.json(list);
   });
 
@@ -629,43 +830,18 @@ async function startServer() {
     res.json(room);
   });
 
-  app.post('/api/matchmake', (req, res) => {
-    const { region = 'NA-West', mmr = 1200, ranked = false, handle = 'Pilot' } = req.body as {
-      region?: string;
-      mmr?: number;
-      ranked?: boolean;
-      handle?: string;
-    };
-    // Match best public lobby by region + ranked flag
-    const candidates = Array.from(lobbies.values()).filter(
-      (l) => !l.isPrivate && l.playerCount < l.maxPlayers && l.ranked === ranked
-    );
-    const regional = candidates.find((l) => l.region === region) ?? candidates[0];
-    if (regional) {
-      res.json({ matched: true, room: regional });
-      return;
-    }
-    const code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
-    const tier = computeRankTier(mmr);
-    const room: LobbyRoomSummary = {
-      code,
-      name: `${region} ${ranked ? `${tier} Ranked` : 'Quick Play'}`,
-      host: handle,
-      region,
-      skillRange: ranked ? `${Math.max(600, mmr - 200)}–${mmr + 200} MMR` : 'Open',
-      mode: ranked ? 'classic' : 'arcade',
-      mapId: ranked ? 'glacier-spire' : 'factory-belts',
-      mapName: ranked ? 'Glacier Spire' : 'Factory Belts',
-      advancedPhysics: false,
-      ranked,
-      playerCount: 1,
-      maxPlayers: 4,
-      isPrivate: false,
-      players: [{ id: `mm-${Date.now()}`, name: handle, color: '#F59E0B', ready: true }],
-      chat: [],
-    };
-    lobbies.set(code, room);
-    res.json({ matched: true, room });
+  // Retired in P3: this endpoint used to fabricate a room instantly
+  // and call it a match. Matchmaking is the live WebSocket queue now
+  // (queue:join / queue:leave); the route stays only to say so.
+  app.post('/api/matchmake', (_req, res) => {
+    res.status(410).json({
+      error:
+        'Matchmaking moved to the public WebSocket queue (queue:join). This stub is retired.',
+      queue: {
+        ranked: matchmaking.poolSize(true),
+        casual: matchmaking.poolSize(false),
+      },
+    });
   });
 
   app.post('/api/moderation/report', (req, res) => {
@@ -691,6 +867,7 @@ async function startServer() {
       playerId: `p-${Math.random().toString(36).slice(2, 8)}`,
       playerName: 'Pilot',
       lastMsgTime: 0,
+      spectating: false,
     });
 
     ws.on('message', (raw) => {
@@ -785,6 +962,8 @@ async function startServer() {
       } else if (msg.type === 'match:input' && meta.roomCode) {
         // Server-authoritative: inputs go to the room sim, never to
         // other clients (the old input relay is gone — plan §5).
+        // Spectators hold no seat, so setInput finds nothing for them:
+        // a spectator's inputs are a no-op by construction.
         const live = roomMatches.get(meta.roomCode);
         if (live) {
           live.match.setInput(
@@ -793,12 +972,71 @@ async function startServer() {
             typeof msg.seq === 'number' ? msg.seq : 0
           );
         }
+      } else if (msg.type === 'queue:join') {
+        // Public matchmaking (plan §7-P3). MMR and colour come from
+        // the server's own profile for the handle — the client only
+        // says who it is and which pool it wants.
+        const handle = String(msg.name || meta.playerName || 'Pilot').slice(0, 20);
+        const ranked = msg.ranked === true;
+        meta.playerName = handle;
+        const profile = getOrCreateProfile(handle);
+        matchmaking.join({
+          connId: meta.playerId,
+          handle,
+          color: profile.loadout.color,
+          mmr: profile.mmr,
+          ranked,
+          region:
+            typeof msg.region === 'string' ? msg.region : profile.region,
+          joinedAt: Date.now(),
+        });
+        ws.send(
+          JSON.stringify({
+            type: 'queue:waiting',
+            ranked,
+            position: matchmaking.positionOf(meta.playerId),
+            poolSize: matchmaking.poolSize(ranked),
+          })
+        );
+      } else if (msg.type === 'queue:leave') {
+        matchmaking.leave(meta.playerId);
+      } else if (msg.type === 'match:spectate') {
+        // Spectator join (plan §7-P3): attach to the room's broadcasts
+        // without taking a seat. The connection never enters
+        // room.players, so it cannot be kicked as a player, cannot be
+        // counted as one, and finishRoomMatch never scores it.
+        const code = String(msg.code || '').toUpperCase();
+        const room = lobbies.get(code);
+        if (!room) {
+          ws.send(
+            JSON.stringify({ type: 'lobby:error', error: `Room ${code} not found` })
+          );
+          return;
+        }
+        const live = roomMatches.get(code);
+        if (live?.match.seatByConnId(meta.playerId)) {
+          // Already seated as a player here — a player is not a spectator.
+          return;
+        }
+        matchmaking.leave(meta.playerId);
+        meta.roomCode = code;
+        meta.spectating = true;
+        meta.playerName = String(msg.name || meta.playerName).slice(0, 20);
+        ws.send(
+          JSON.stringify({ type: 'lobby:state', room, selfId: meta.playerId, spectating: true })
+        );
+        if (live) {
+          // Mid-match join: the begin payload plus the current truth,
+          // then the room's regular snapshot stream takes over.
+          sendMatchBegin(code, live, meta.playerId, '', true, true);
+        }
       }
     });
 
     ws.on('close', () => {
       const meta = wsClients.get(ws);
-      if (meta?.roomCode) {
+      if (meta) matchmaking.leave(meta.playerId);
+      if (meta?.roomCode && !meta.spectating) {
         const live = roomMatches.get(meta.roomCode);
         if (live) live.match.setConnected(meta.playerId, false);
         const room = lobbies.get(meta.roomCode);

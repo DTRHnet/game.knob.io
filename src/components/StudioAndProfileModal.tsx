@@ -9,6 +9,7 @@ import {
   ImpactFxStyle,
   PlayerProfile,
   ReplayClip,
+  ServerReplaySummary,
   SkinStyle,
   TrailStyle,
 } from '../game/types';
@@ -105,6 +106,28 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
   const [board, setBoard] = useState<LeaderboardData | null>(null);
   const [boardError, setBoardError] = useState<string | null>(null);
 
+  // Server replays (plan §7-P3): recorded by the authoritative sim
+  // itself and served from the match store. Summaries load with the
+  // tab; a replay's frames load lazily when it is selected.
+  const [serverSummaries, setServerSummaries] = useState<ServerReplaySummary[]>([]);
+  const [serverClips, setServerClips] = useState<Record<string, ReplayClip>>({});
+
+  useEffect(() => {
+    if (tab !== 'replays') return;
+    let cancelled = false;
+    fetch('/api/replays/server')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setServerSummaries(list as ServerReplaySummary[]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+
   useEffect(() => {
     if (tab !== 'rankings') return;
     let cancelled = false;
@@ -126,7 +149,60 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
   }, [tab, profile.handle]);
   const replayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const selectedReplay = replays.find((r) => r.id === selectedReplayId) ?? replays[0] ?? null;
+  const selectedIsServer = serverSummaries.some((sm) => sm.id === selectedReplayId);
+  const selectedReplay =
+    replays.find((r) => r.id === selectedReplayId) ??
+    (selectedReplayId ? serverClips[selectedReplayId] : undefined) ??
+    (selectedIsServer ? null : replays[0] ?? null);
+
+  // Lazy-load a selected server replay's frames.
+  useEffect(() => {
+    if (!selectedReplayId || !selectedIsServer) return;
+    if (serverClips[selectedReplayId]) return;
+    let cancelled = false;
+    fetch(`/api/replays/server/${encodeURIComponent(selectedReplayId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.clip) {
+          setServerClips((prev) => ({
+            ...prev,
+            [selectedReplayId]: data.clip as ReplayClip,
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedReplayId, selectedIsServer, serverClips]);
+
+  // One list for the viewer: server recordings first (newest first
+  // from the API), then this browser's own clips.
+  const replayListItems: Array<{
+    id: string;
+    title: string;
+    mapName: string;
+    mode: ReplayClip['mode'];
+    winnerName: string;
+    server: boolean;
+  }> = [
+    ...serverSummaries.map((sm) => ({
+      id: sm.id,
+      title: `${sm.mapName} · ${sm.mode.toUpperCase()}`,
+      mapName: sm.mapName,
+      mode: sm.mode,
+      winnerName: sm.winnerName ?? 'Draw',
+      server: true,
+    })),
+    ...replays.map((r) => ({
+      id: r.id,
+      title: r.title,
+      mapName: r.mapName,
+      mode: r.mode,
+      winnerName: r.winnerName,
+      server: false,
+    })),
+  ];
 
   useEffect(() => {
     setTab(initialTab);
@@ -264,7 +340,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
               [
                 ['editor', 'Map Studio'],
                 ['profile', 'Profile & Cosmetics'],
-                ['replays', `Replays (${replays.length})`],
+                ['replays', `Replays (${replayListItems.length})`],
                 ['rankings', 'Rankings'],
               ] as const
             ).map(([id, label]) => (
@@ -693,12 +769,13 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <div className="lg:col-span-4 space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
                 <h3 className="text-sm font-bold text-white">Recorded Match Replays</h3>
-                {replays.length === 0 ? (
+                {replayListItems.length === 0 ? (
                   <p className="text-xs text-slate-400">
                     Finish a match to automatically record a replay clip with Free Cam & Follow Cam scrubbing.
+                    Online matches are also recorded by the server and appear here with a SERVER badge.
                   </p>
                 ) : (
-                  replays.map((r) => (
+                  replayListItems.map((r) => (
                     <button
                       key={r.id}
                       type="button"
@@ -713,7 +790,14 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                           : 'bg-[#0E131E] border-white/8 hover:border-white/25'
                       }`}
                     >
-                      <div className="text-sm font-semibold text-white">{r.title}</div>
+                      <div className="text-sm font-semibold text-white">
+                        {r.title}
+                        {r.server && (
+                          <span className="ml-2 align-middle text-[10px] font-bold text-cyan-300 border border-cyan-400/40 rounded px-1 py-0.5">
+                            SERVER
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-slate-400 mt-0.5">
                         {r.mapName} · {r.mode.toUpperCase()} · Winner: {r.winnerName}
                       </div>
