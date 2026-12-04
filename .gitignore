@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Runtime store - live data, never commit (P0 hygiene, 2026-12-04)
+.knob_store.json
+
+# Release archives at repo root
+/*.zip
