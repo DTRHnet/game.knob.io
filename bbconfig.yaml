@@ -1,0 +1,11 @@
+# bbconfig.yaml - bbtui project manifest.
+# Pointers only: where the truth lives, never copied values.
+# No roadmap or changelog file yet, so those pointers are omitted.
+name: knob.io
+repo: https://github.com/DTRHnet/knob.io
+version:
+  file: package.json
+  key: version
+backup:
+  method: "Git remote on GitHub; runs as a YunoHost app on the Pi from this clone"
+  location: "github.com/DTRHnet/knob.io"
