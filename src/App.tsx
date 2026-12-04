@@ -29,7 +29,7 @@ import {
   updateMmr,
 } from './game/physics';
 import { InputQueue, shapeAnalog } from './game/input';
-import { CameraView, renderMatchCanvas } from './game/renderer';
+import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
 import {
   ArcadeModifier,
   ArenaMap,
@@ -650,8 +650,13 @@ export default function App() {
           if (spectatorRef.current) {
             const target = st.players.find((pl) => pl.alive);
             if (target) {
-              camRef.current.x += (target.x - camRef.current.x) * Math.min(1, dt * 4);
-              camRef.current.y += (target.y - camRef.current.y) * Math.min(1, dt * 4);
+              // Velocity lead (plan §4.6): aim the follow camera a little
+              // ahead of the player's motion so speed is readable.
+              const lead = cameraLeadOffset(target.vx, target.vy);
+              camRef.current.x +=
+                (target.x + lead.x - camRef.current.x) * Math.min(1, dt * 4);
+              camRef.current.y +=
+                (target.y + lead.y - camRef.current.y) * Math.min(1, dt * 4);
               camRef.current.zoom = 1.18;
             }
           } else {

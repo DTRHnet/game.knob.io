@@ -7,6 +7,43 @@ export interface CameraView {
   zoom: number;
 }
 
+// Plan §4.6 (speed readability): the camera looks a fraction of a second
+// ahead of a moving player, capped so fast knockbacks don't whip it.
+export const CAMERA_LEAD_TIME_SEC = 0.22;
+export const CAMERA_LEAD_MAX_PX = 90;
+
+export function cameraLeadOffset(vx: number, vy: number): { x: number; y: number } {
+  let x = vx * CAMERA_LEAD_TIME_SEC;
+  let y = vy * CAMERA_LEAD_TIME_SEC;
+  const mag = Math.hypot(x, y);
+  if (mag > CAMERA_LEAD_MAX_PX) {
+    const s = CAMERA_LEAD_MAX_PX / mag;
+    x *= s;
+    y *= s;
+  }
+  return { x, y };
+}
+
+// Plan §4.6: trails read as speed. Below the reference speed the trail
+// is a faint stub; at and above it the trail is at full width/alpha and
+// drawn at full length. Purely presentational — the sim is untouched.
+export const TRAIL_SPEED_REF_PX = 600;
+
+export function trailSpeedScale(speed: number): {
+  t: number;
+  widthScale: number;
+  alphaScale: number;
+  lengthScale: number;
+} {
+  const t = Math.min(1, Math.max(0, speed / TRAIL_SPEED_REF_PX));
+  return {
+    t,
+    widthScale: 0.6 + 0.85 * t,
+    alphaScale: 0.4 + 0.85 * t,
+    lengthScale: 0.3 + 0.7 * t,
+  };
+}
+
 const MATERIAL_STYLE: Record<
   RuntimePlatform['material'],
   { fill: string; stroke: string; accent: string; label: string }
@@ -459,14 +496,19 @@ export function renderMatchCanvas(
 
 function drawPlayerTrail(ctx: CanvasRenderingContext2D, p: PlayerState): void {
   if (p.trail.length < 2) return;
+  const speedScale = trailSpeedScale(Math.hypot(p.vx, p.vy));
+  const drawCount = Math.max(2, Math.round(p.trail.length * speedScale.lengthScale));
   ctx.save();
-  for (let i = 1; i < p.trail.length; i++) {
+  for (let i = 1; i < drawCount; i++) {
     const prev = p.trail[i - 1];
     const curr = p.trail[i];
-    const alpha = Math.max(0, 1 - i / p.trail.length) * (p.loadout.trail === 'plasma' ? 0.55 : 0.35);
+    const alpha =
+      Math.max(0, 1 - i / drawCount) *
+      (p.loadout.trail === 'plasma' ? 0.55 : 0.35) *
+      speedScale.alphaScale;
     ctx.strokeStyle = p.loadout.color;
     ctx.globalAlpha = alpha;
-    ctx.lineWidth = Math.max(2, p.radius * 1.15 * (1 - i / p.trail.length));
+    ctx.lineWidth = Math.max(2, p.radius * 1.15 * (1 - i / drawCount) * speedScale.widthScale);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(prev.x, prev.y);
