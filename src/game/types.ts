@@ -299,6 +299,13 @@ export interface PlayerInput {
   spinLeft?: boolean;
   spinRight?: boolean;
   aimAngle?: number | null;
+  /**
+   * Analog horizontal movement, -1..1 (already deadzone-shaped by the
+   * input layer). When non-zero it overrides the left/right booleans:
+   * its sign is the direction and its magnitude scales acceleration
+   * and the self-propelled speed cap, so a half push walks.
+   */
+  moveX?: number;
 }
 
 export interface TrailPoint {

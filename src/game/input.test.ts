@@ -90,3 +90,100 @@ test('InputQueue reset clears pending states back to empty', () => {
   assert.deepEqual(q.inputForStep(0), EMPTY_INPUT);
   assert.equal(q.currentInput, EMPTY_INPUT);
 });
+import {
+  createMatchState,
+  stepMatchFixed,
+} from './physics';
+import { BUILTIN_MAPS } from './maps';
+import type { ArenaMap, CosmeticLoadout, MatchConfig } from './types';
+
+// --- Integration: queue driving the real fixed-step sim -------------------
+
+const LOADOUT: CosmeticLoadout = {
+  color: '#F59E0B',
+  skin: 'ring',
+  trail: 'ribbon',
+  impactFx: 'shockwave',
+  deathFx: 'pixel',
+  emote: 'BONK!',
+};
+
+function makeMap(): ArenaMap {
+  return {
+    ...BUILTIN_MAPS[0],
+    id: 'input-test-map',
+    platforms: [
+      { id: 'floor', x: 640, y: 500, w: 1200, h: 30, angle: 0, material: 'standard', active: true },
+    ],
+    zones: [],
+    bumpers: [],
+    triggers: [],
+  };
+}
+
+const CONFIG: MatchConfig = {
+  mode: 'classic',
+  advancedPhysics: false,
+  arcadeModifier: 'none',
+  physicsPreset: 'map_default',
+  ranked: false,
+  stocks: 3,
+  timeLimitSec: 120,
+  region: 'NA-West',
+};
+
+test('a one-step latched jump tap makes the player jump in the real sim', () => {
+  const state = createMatchState(makeMap(), CONFIG, [
+    { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: LOADOUT },
+  ]);
+  const p = state.players[0];
+  p.x = 640;
+  p.y = 463;
+  p.grounded = true;
+
+  const queue = new InputQueue();
+  queue.push(0, { ...EMPTY_INPUT, up: true });
+  queue.push(0.001, { ...EMPTY_INPUT, up: false }); // released almost immediately
+
+  const acc = { current: 0 };
+  const stepCounter = { current: 0 };
+  const events = stepMatchFixed(state, 1 / 60, {}, acc, {
+    stepCounterRef: stepCounter,
+    inputForStep: (_idx, simTimeSec) => ({ p1: queue.inputForStep(simTimeSec) }),
+  });
+
+  assert.equal(stepCounter.current, 2); // 1/60 s at 120 Hz = 2 steps
+  assert.ok(events.jumps >= 1 || p.vy < 0, `expected a jump, vy=${p.vy}`);
+});
+
+test('latched hold-right drives movement; releasing the latch stops acceleration', () => {
+  const state = createMatchState(makeMap(), CONFIG, [
+    { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: LOADOUT },
+  ]);
+  const p = state.players[0];
+  p.x = 300;
+  p.y = 463;
+  p.grounded = true;
+
+  const queue = new InputQueue();
+  queue.push(0, { ...EMPTY_INPUT, right: true });
+  const acc = { current: 0 };
+  const stepCounter = { current: 0 };
+  const drive = (frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      stepMatchFixed(state, 1 / 60, {}, acc, {
+        stepCounterRef: stepCounter,
+        inputForStep: (_idx, simTimeSec) => ({ p1: queue.inputForStep(simTimeSec) }),
+      });
+    }
+  };
+
+  drive(30); // 0.5 s holding right
+  const vxHeld = p.vx;
+  assert.ok(vxHeld > 100, `expected real speed while held, vx=${vxHeld}`);
+  assert.ok(p.x > 300, 'player moved right');
+
+  queue.push(stepCounter.current * DT, { ...EMPTY_INPUT });
+  drive(60); // 1 s released: ground friction coasts to a stop
+  assert.ok(Math.abs(p.vx) < vxHeld * 0.25, `expected coast-down, vx=${p.vx}`);
+});

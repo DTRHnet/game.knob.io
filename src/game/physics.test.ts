@@ -786,3 +786,62 @@ test('directional knob combat: one-way knob strike outperforms body-body hit, sp
 });
 
 
+
+test('analog moveX scales acceleration and the self-propelled speed cap', () => {
+  const wideMap = makeTestMap({
+    platforms: [
+      { id: 'floor', x: 640, y: 500, w: 1200, h: 30, angle: 0, material: 'standard', active: true },
+    ],
+  });
+  const mkPlayer = () => {
+    const state = createMatchState(wideMap, BASE_CONFIG, [
+      { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: DEFAULT_LOADOUT },
+    ]);
+    const p = state.players[0];
+    p.x = 200;
+    p.y = 463;
+    p.vx = 0;
+    p.vy = 0;
+    p.grounded = true;
+    return { state, p };
+  };
+
+  // Short burst: half push accelerates at ~half the rate of a full push.
+  const half = mkPlayer();
+  const full = mkPlayer();
+  for (let i = 0; i < 15; i++) {
+    stepMatch(half.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, moveX: 0.5 } });
+    stepMatch(full.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, moveX: 1 } });
+  }
+  assert.ok(half.p.vx > 20, `half push should move, vx=${half.p.vx}`);
+  assert.ok(full.p.vx > half.p.vx * 1.7, `full (${full.p.vx}) should clearly out-accelerate half (${half.p.vx})`);
+
+  // Sustained: speed approaches magnitude x max speed (410) asymptotically
+  // (ground drag is velocity-proportional), so after 3 s the half push sits
+  // near ~205 and the full push near ~410, at a ~0.5 ratio.
+  const halfLong = mkPlayer();
+  const fullLong = mkPlayer();
+  const digital = mkPlayer();
+  for (let i = 0; i < 360; i++) {
+    stepMatch(halfLong.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, moveX: 0.5 } });
+    stepMatch(fullLong.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, moveX: 1 } });
+    stepMatch(digital.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, right: true } });
+  }
+  assert.ok(Math.abs(halfLong.p.vx - 205) < 22, `half cap ~205, got ${halfLong.p.vx}`);
+  assert.ok(Math.abs(fullLong.p.vx - 410) < 40, `full cap ~410, got ${fullLong.p.vx}`);
+  const ratio = halfLong.p.vx / fullLong.p.vx;
+  assert.ok(ratio > 0.42 && ratio < 0.56, `half/full ratio ~0.5, got ${ratio}`);
+  assert.ok(
+    Math.abs(digital.p.vx - fullLong.p.vx) < 1e-9,
+    'digital right and moveX=1 must be identical'
+  );
+
+  // moveX overrides the booleans when non-zero: left held + moveX right still goes right.
+  const override = mkPlayer();
+  for (let i = 0; i < 15; i++) {
+    stepMatch(override.state, FIXED_PHYSICS_DT, {
+      p1: { ...EMPTY_INPUT, left: true, moveX: 0.5 },
+    });
+  }
+  assert.ok(override.p.vx > 20, `moveX should override left boolean, vx=${override.p.vx}`);
+});

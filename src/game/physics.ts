@@ -458,11 +458,24 @@ export interface StepEvents {
   emotesFired: number;
 }
 
+export interface FixedStepOptions {
+  /** Total fixed steps run so far; incremented once per substep. Required for inputForStep timing. */
+  stepCounterRef?: { current: number };
+  /**
+   * Per-substep input provider (used with stepCounterRef): called once per
+   * fixed step with the step index and its simulation start time in seconds,
+   * so event-latched inputs (see game/input.ts) are consumed in order by the
+   * steps they belong to. Overrides the static inputs record when given.
+   */
+  inputForStep?: (stepIndex: number, simTimeSec: number) => Record<string, PlayerInput>;
+}
+
 export function stepMatchFixed(
   state: MatchState,
   rawDt: number,
   inputs: Record<string, PlayerInput>,
-  accumulatorRef: { current: number }
+  accumulatorRef: { current: number },
+  options: FixedStepOptions = {}
 ): StepEvents {
   const merged: StepEvents = {
     koEvents: [],
@@ -480,7 +493,14 @@ export function stepMatchFixed(
 
   let substeps = 0;
   while (accumulatorRef.current >= FIXED_PHYSICS_DT && substeps < 8) {
-    const ev = stepMatch(state, FIXED_PHYSICS_DT, inputs);
+    const stepInputs =
+      options.inputForStep && options.stepCounterRef
+        ? options.inputForStep(
+            options.stepCounterRef.current,
+            options.stepCounterRef.current * FIXED_PHYSICS_DT
+          )
+        : inputs;
+    const ev = stepMatch(state, FIXED_PHYSICS_DT, stepInputs);
     merged.koEvents.push(...ev.koEvents);
     merged.collisions.push(...ev.collisions);
     merged.jumps += ev.jumps;
@@ -491,6 +511,7 @@ export function stepMatchFixed(
     merged.emotesFired += ev.emotesFired;
     accumulatorRef.current -= FIXED_PHYSICS_DT;
     substeps++;
+    if (options.stepCounterRef) options.stepCounterRef.current++;
   }
 
   if (substeps >= 8 && accumulatorRef.current > FIXED_PHYSICS_DT * 2) {
@@ -512,6 +533,20 @@ function computeEffectiveMass(p: PlayerState, cv: PhysicsCVars): number {
   const chainStacks = Math.min(8, Math.max(0, p.bounceChain));
   const bounceWeightMult = 1 + chainStacks * cv.sv_bounce_weight_gain;
   return Number((heavyBase * bounceWeightMult).toFixed(3));
+}
+
+/**
+ * Horizontal direction intent for an input: analog moveX (when non-zero)
+ * wins over the digital left/right pair. Shared by the forces stage and
+ * the collision stage so both read the same intent for any input source.
+ */
+function inputDirX(inp: PlayerInput): number {
+  const analogX =
+    typeof inp.moveX === 'number' && Number.isFinite(inp.moveX)
+      ? Math.max(-1, Math.min(1, inp.moveX))
+      : 0;
+  if (analogX !== 0) return analogX > 0 ? 1 : -1;
+  return (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
 }
 
 // Stage 1: Process Player Input (heavy state, bounce weight, knob rotation/aim, jump buffering, coyote time, emotes)
@@ -642,7 +677,15 @@ export function applyForcesAndAcceleration(
       emote: false,
     };
 
-    const dirX = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    // Analog moveX (when present and non-zero) overrides the digital
+    // left/right pair: sign = direction, magnitude scales both the
+    // acceleration and the self-propelled speed cap below.
+    const analogX =
+      typeof inp.moveX === 'number' && Number.isFinite(inp.moveX)
+        ? Math.max(-1, Math.min(1, inp.moveX))
+        : 0;
+    const dirX = inputDirX(inp);
+    const moveMag = analogX !== 0 ? Math.abs(analogX) : dirX !== 0 ? 1 : 0;
     const surfProps = getMaterialProps(p.lastSurfaceMaterial, cv.sv_bounce, hyperBounce);
 
     // Bounce-chain acceleration compounding: consecutive bounces sharpen acceleration and raise speed cap
@@ -657,11 +700,15 @@ export function applyForcesAndAcceleration(
     const heavyMoveScale = p.isHeavy ? cv.sv_heavy_accel_mult : 1.0;
 
     if (dirX !== 0) {
+      // Self-propelled cap scales with analog magnitude; knockback may
+      // legitimately exceed it (the clamp only bites while accelerating
+      // in the same direction, exactly as before for digital input).
+      const selfCap = effectiveMaxSpeed * moveMag;
       const sameDir = dirX * p.vx > 0;
-      if (!sameDir || Math.abs(p.vx) < effectiveMaxSpeed) {
-        p.vx += dirX * moveAccel * heavyMoveScale * dt;
-        if (sameDir && Math.abs(p.vx) > effectiveMaxSpeed) {
-          p.vx = dirX * effectiveMaxSpeed;
+      if (!sameDir || Math.abs(p.vx) < selfCap) {
+        p.vx += dirX * moveAccel * heavyMoveScale * moveMag * dt;
+        if (sameDir && Math.abs(p.vx) > selfCap) {
+          p.vx = dirX * selfCap;
         }
       }
     }
@@ -769,7 +816,7 @@ export function applyForcesAndAcceleration(
     // Air friction, coasting surface friction, and global linear damping
     if (!p.grounded) {
       p.vx *= Math.max(0, 1 - cv.sv_air_friction * dt);
-    } else if (dirX === 0) {
+    } else if (moveMag === 0) {
       const coastScale = p.lastSurfaceMaterial === 'ice' ? 0.025 : surfProps.friction * 0.45;
       p.vx *= Math.max(0, 1 - cv.sv_ground_friction * coastScale * dt);
     }
@@ -893,7 +940,7 @@ export function resolveWorldAndPlayerCollisions(
       heavy: false,
       emote: false,
     };
-    const dirX = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    const dirX = inputDirX(inp);
 
     for (const plat of state.platforms) {
       if (!plat.currentActive) continue;
