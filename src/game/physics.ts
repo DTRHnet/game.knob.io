@@ -735,8 +735,15 @@ export function applyForcesAndAcceleration(
       // in the same direction, exactly as before for digital input).
       const selfCap = effectiveMaxSpeed * moveMag;
       const sameDir = dirX * p.vx > 0;
+      const reversing = dirX * p.vx < 0;
       if (!sameDir || Math.abs(p.vx) < selfCap) {
-        p.vx += dirX * moveAccel * heavyMoveScale * moveMag * dt;
+        p.vx +=
+          dirX *
+          moveAccel *
+          heavyMoveScale *
+          moveMag *
+          (reversing ? cv.sv_turnaround_boost : 1) *
+          dt;
         if (sameDir && Math.abs(p.vx) > selfCap) {
           p.vx = dirX * selfCap;
         }

@@ -216,6 +216,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                     [
                       ['map_default', 'Map Default'],
                       ['standard', 'Standard'],
+                      ['snappy', 'Snappy'],
                       ['moon', 'Moon'],
                       ['bouncy', 'Bouncy'],
                       ['heavy', 'Heavy'],

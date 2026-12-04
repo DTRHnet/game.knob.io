@@ -919,3 +919,45 @@ test('fixed-step accumulator keeps real time at low fps and counts deliberate dr
     assert.ok(acc.current < FIXED_PHYSICS_DT, `acc remainder=${acc.current}`);
   }
 });
+
+test('snappy preset resolves its tuning and is not the default; turnaround boost sharpens reversals', () => {
+  const map = makeTestMap();
+  const snappy = createMatchState(map, { ...BASE_CONFIG, physicsPreset: 'snappy' }, []);
+  assert.equal(snappy.cvars.sv_gravity, 620);
+  assert.equal(snappy.cvars.sv_jump_impulse, 395);
+  assert.equal(snappy.cvars.sv_horizontal_accel, 720);
+  assert.equal(snappy.cvars.sv_turnaround_boost, 1.6);
+
+  // The shipped default stays the floaty standard tuning (Kev A/B decides).
+  const dflt = createMatchState(map, BASE_CONFIG, []);
+  assert.equal(dflt.cvars.sv_gravity, 480);
+  assert.equal(dflt.cvars.sv_jump_impulse, 340);
+  assert.equal(dflt.cvars.sv_horizontal_accel, 560);
+  assert.equal(dflt.cvars.sv_turnaround_boost, 1.0);
+
+  // Turn-around boost: moving right at 300, holding left - the boosted
+  // state sheds speed much faster than the unboosted one.
+  const mkReverser = (boost: number) => {
+    const m = makeTestMap({ physicsOverrides: { sv_turnaround_boost: boost } });
+    const state = createMatchState(m, BASE_CONFIG, [
+      { id: 'p1', name: 'P1', isHuman: true, aiPolicy: 'brawler', team: 0, loadout: DEFAULT_LOADOUT },
+    ]);
+    const p = state.players[0];
+    p.x = 500;
+    p.y = 463;
+    p.vx = 300;
+    p.vy = 0;
+    p.grounded = true;
+    return { state, p };
+  };
+  const plain = mkReverser(1.0);
+  const boosted = mkReverser(2.0);
+  for (let i = 0; i < 12; i++) {
+    stepMatch(plain.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, left: true } });
+    stepMatch(boosted.state, FIXED_PHYSICS_DT, { p1: { ...EMPTY_INPUT, left: true } });
+  }
+  assert.ok(
+    boosted.p.vx < plain.p.vx - 30,
+    `boosted reversal vx=${boosted.p.vx} should be well below plain ${plain.p.vx}`
+  );
+});

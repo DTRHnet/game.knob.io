@@ -15,7 +15,8 @@ export type PhysicsPresetId =
   | 'moon'
   | 'bouncy'
   | 'heavy'
-  | 'high_momentum';
+  | 'high_momentum'
+  | 'snappy';
 
 export interface PhysicsCVars {
   sv_gravity: number;
@@ -34,6 +35,8 @@ export interface PhysicsCVars {
   sv_air_friction: number;
   sv_linear_damping: number;
   sv_horizontal_accel: number;
+  /** Acceleration multiplier applied while input opposes current velocity (turn-around). 1 = no boost. */
+  sv_turnaround_boost: number;
   sv_max_speed: number;
   sv_heavy_mass_mult: number;
   sv_heavy_accel_mult: number;
@@ -61,6 +64,7 @@ export const DEFAULT_PHYSICS_CVARS: PhysicsCVars = {
   sv_air_friction: 0.12,
   sv_linear_damping: 0.06,
   sv_horizontal_accel: 560,
+  sv_turnaround_boost: 1.0,
   sv_max_speed: 410,
   sv_heavy_mass_mult: 1.5,
   sv_heavy_accel_mult: 0.5,
@@ -126,6 +130,22 @@ export const PHYSICS_PRESETS: Record<Exclude<PhysicsPresetId, 'map_default'>, Pa
     sv_horizontal_accel: 860,
     sv_max_speed: 660,
     sv_max_fall_speed: 980,
+  },
+  // Snappier feel candidate (P0 plan section 4.3): same ~125 px jump apex
+  // as standard but ~20% less air time, sharper acceleration, and a
+  // turn-around boost so direction changes bite instead of sliding.
+  // NOT the default - Kev picks the default after A/B playtests.
+  snappy: {
+    sv_gravity: 620,
+    sv_air_gravity_mult: 1.0,
+    sv_jump_impulse: 395,
+    sv_bounce: 0.68,
+    sv_fastfall_multiplier: 1.9,
+    sv_air_control: 0.56,
+    sv_horizontal_accel: 720,
+    sv_turnaround_boost: 1.6,
+    sv_max_speed: 410,
+    sv_max_fall_speed: 680,
   },
 };
 
