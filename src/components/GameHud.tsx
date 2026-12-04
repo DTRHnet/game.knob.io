@@ -40,6 +40,7 @@ interface GameHudProps {
     key: 'left' | 'right' | 'up' | 'down' | 'heavy' | 'emote' | 'spinLeft' | 'spinRight',
     pressed: boolean
   ) => void;
+  onTouchAnalog?: (moveX: number) => void;
 }
 
 const MODIFIER_NAME: Record<ArcadeModifier, string> = {
@@ -61,6 +62,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleSpectatorCam,
   onToggleTouchControls,
   onTouchInput,
+  onTouchAnalog,
 }) => {
   const mins = Math.floor(hud.timeRemaining / 60);
   const secs = Math.floor(hud.timeRemaining % 60)
@@ -230,7 +232,9 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Bottom Perimeter Row: Player Stock & Objective Strip + Optional Touch Controls */}
       <div className="flex flex-col gap-3">
-        {touchControlsEnabled && <TouchJoysticks onTouchInput={onTouchInput} />}
+        {touchControlsEnabled && (
+          <TouchJoysticks onTouchInput={onTouchInput} onTouchAnalog={onTouchAnalog} />
+        )}
 
         <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
           {hud.players.map((p) => (

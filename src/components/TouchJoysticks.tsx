@@ -12,6 +12,8 @@ export type TouchInputKey =
 
 interface TouchJoysticksProps {
   onTouchInput: (key: TouchInputKey, pressed: boolean) => void;
+  /** Raw horizontal deflection (-1..1) of the spin/move stick, for analog movement. */
+  onTouchAnalog?: (moveX: number) => void;
 }
 
 const TRAVEL = 40; // px the knob can travel from centre
@@ -43,9 +45,10 @@ const idleGesture = (): Gesture => ({
 interface StickProps {
   kind: 'spin' | 'jump';
   onTouchInput: (key: TouchInputKey, pressed: boolean) => void;
+  onTouchAnalog?: (moveX: number) => void;
 }
 
-const Stick: React.FC<StickProps> = ({ kind, onTouchInput }) => {
+const Stick: React.FC<StickProps> = ({ kind, onTouchInput, onTouchAnalog }) => {
   const knobRef = useRef<HTMLDivElement | null>(null);
   const gesture = useRef<Gesture>(idleGesture());
   const applied = useRef<Partial<Record<TouchInputKey, boolean>>>({});
@@ -60,6 +63,7 @@ const Stick: React.FC<StickProps> = ({ kind, onTouchInput }) => {
   };
 
   const applyAxes = (nx: number, ny: number) => {
+    if (kind === 'spin') onTouchAnalog?.(nx);
     if (kind === 'spin') {
       // Horizontal: spin the knob. Movement is coupled to the same
       // direction (push left = spin + roll left), matching how the
@@ -76,6 +80,7 @@ const Stick: React.FC<StickProps> = ({ kind, onTouchInput }) => {
   };
 
   const clearAxes = () => {
+    if (kind === 'spin') onTouchAnalog?.(0);
     if (kind === 'spin') {
       setKey('spinLeft', false);
       setKey('left', false);
@@ -231,9 +236,12 @@ const Stick: React.FC<StickProps> = ({ kind, onTouchInput }) => {
  * Right stick: jump up / drop down. A quick tap on either stick
  * fires Heavy. Semi-transparent so the arena stays visible.
  */
-export const TouchJoysticks: React.FC<TouchJoysticksProps> = ({ onTouchInput }) => {
+export const TouchJoysticks: React.FC<TouchJoysticksProps> = ({ onTouchInput, onTouchAnalog }) => {
   const inputRef = useRef(onTouchInput);
   inputRef.current = onTouchInput;
+  const analogRef = useRef(onTouchAnalog);
+  analogRef.current = onTouchAnalog;
+  const stableAnalog = useRef((moveX: number) => analogRef.current?.(moveX)).current;
   const stableInput = useRef((key: TouchInputKey, pressed: boolean) =>
     inputRef.current(key, pressed)
   ).current;
@@ -249,7 +257,7 @@ export const TouchJoysticks: React.FC<TouchJoysticksProps> = ({ onTouchInput }) 
 
   return (
     <div className="absolute inset-x-0 bottom-24 flex items-end justify-between px-4 sm:px-8 pointer-events-none">
-      <Stick kind="spin" onTouchInput={stableInput} />
+      <Stick kind="spin" onTouchInput={stableInput} onTouchAnalog={stableAnalog} />
       <div className="flex flex-col items-end gap-3">
         <button
           type="button"

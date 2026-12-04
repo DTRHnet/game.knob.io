@@ -23,10 +23,12 @@ import {
 import {
   computeRankTier,
   createMatchState,
+  FIXED_PHYSICS_DT,
   PlayerSeed,
   stepMatchFixed,
   updateMmr,
 } from './game/physics';
+import { InputQueue, shapeAnalog } from './game/input';
 import { CameraView, renderMatchCanvas } from './game/renderer';
 import {
   ArcadeModifier,
@@ -36,6 +38,7 @@ import {
   MatchState,
   PhysicsPresetId,
   PlayerInput,
+  PlayerState,
   PlayerProfile,
   ReplayClip,
   ReplayFrame,
@@ -182,6 +185,12 @@ export default function App() {
   const replaySampleAccumRef = useRef<number>(0);
   const hudSyncAccumRef = useRef<number>(0);
   const physicsAccumRef = useRef<number>(0);
+  // Event-latched input: sources push timestamped snapshots into the
+  // queue; the fixed 120 Hz steps consume them in order (game/input.ts).
+  const inputQueueRef = useRef<InputQueue>(new InputQueue());
+  const simStepRef = useRef<number>(0);
+  const droppedSimSecondsRef = useRef<number>(0);
+  const touchMoveXRef = useRef<number>(0);
   const wsRef = useRef<WebSocket | null>(null);
   const spectatorRef = useRef<boolean>(false);
   const modalOpenRef = useRef<boolean>(false);
@@ -265,6 +274,9 @@ export default function App() {
   const startShowcaseMatch = useCallback(
     (mapToUse: ArenaMap) => {
       physicsAccumRef.current = 0;
+      inputQueueRef.current.reset();
+      simStepRef.current = 0;
+      droppedSimSecondsRef.current = 0;
       const bots: PlayerSeed[] = [
         {
           id: 'show-1',
@@ -348,6 +360,10 @@ export default function App() {
       );
 
       physicsAccumRef.current = 0;
+      inputQueueRef.current.reset();
+      simStepRef.current = 0;
+      droppedSimSecondsRef.current = 0;
+      touchMoveXRef.current = 0;
       matchRef.current = st;
       replayFramesRef.current = [];
       replaySampleAccumRef.current = 0;
@@ -361,6 +377,72 @@ export default function App() {
     },
     [selectedMap, selectedMode, advancedPhysics, physicsPreset, arcadeModifier, rankedQueue, buildSnapshot]
   );
+
+  // Assemble the local player's current input snapshot from every source
+  // (keyboard set, touch state, gamepad poll, pointer aim). Gamepad and
+  // touch sticks contribute shaped analog magnitude via moveX.
+  const buildHumanInput = useCallback(
+    (human: PlayerState | undefined, now: number): PlayerInput => {
+      const ks = keysRef.current;
+      const ti = touchInputRef.current;
+      let gpMoveX = 0;
+      let gpLeft = false;
+      let gpRight = false;
+      let gpJump = false;
+      let gpHeavy = false;
+      let gpSpinLeft = false;
+      let gpSpinRight = false;
+      let gpAim: number | null = null;
+      const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+      const gp = gps?.[0];
+      if (gp) {
+        gpMoveX = shapeAnalog(gp.axes[0] ?? 0);
+        gpLeft = Boolean(gp.buttons[14]?.pressed);
+        gpRight = Boolean(gp.buttons[15]?.pressed);
+        gpJump = Boolean(gp.buttons[0]?.pressed || gp.buttons[12]?.pressed);
+        gpHeavy = Boolean(gp.buttons[2]?.pressed || gp.buttons[7]?.pressed);
+        gpSpinLeft = Boolean(gp.buttons[4]?.pressed);
+        gpSpinRight = Boolean(gp.buttons[5]?.pressed);
+        if (gp.axes.length >= 4 && Math.hypot(gp.axes[2], gp.axes[3]) > 0.35) {
+          gpAim = Math.atan2(gp.axes[3], gp.axes[2]);
+        }
+      }
+
+      const spinLeft = ks.has('KeyQ') || ks.has('KeyJ') || Boolean(ti.spinLeft) || gpSpinLeft;
+      const spinRight = ks.has('KeyF') || ks.has('KeyL') || Boolean(ti.spinRight) || gpSpinRight;
+      const ptr = pointerAimRef.current;
+      const pointerAim =
+        !spinLeft && !spinRight && gpAim === null && human && now < ptr.activeUntil
+          ? Math.atan2(ptr.arenaY - human.y, ptr.arenaX - human.x)
+          : gpAim;
+
+      return {
+        left: ks.has('ArrowLeft') || ks.has('KeyA') || ti.left || gpLeft,
+        right: ks.has('ArrowRight') || ks.has('KeyD') || ti.right || gpRight,
+        up: ks.has('ArrowUp') || ks.has('KeyW') || ks.has('Space') || ti.up || gpJump,
+        down: ks.has('ArrowDown') || ks.has('KeyS') || ti.down,
+        heavy:
+          ks.has('ShiftLeft') || ks.has('ShiftRight') || ks.has('KeyX') || ti.heavy || gpHeavy,
+        emote: ks.has('KeyE') || ti.emote,
+        spinLeft,
+        spinRight,
+        aimAngle: pointerAim,
+        // Analog magnitude: the gamepad stick wins, then the touch stick.
+        moveX: gpMoveX !== 0 ? gpMoveX : touchMoveXRef.current,
+      };
+    },
+    []
+  );
+
+  // Latch the current snapshot into the input queue at the simulation's
+  // frontier time (steps run so far + partial accumulator), so the fixed
+  // steps consume snapshots in the order they happened.
+  const latchInputSnapshot = useCallback(() => {
+    const st = matchRef.current;
+    const human = st?.players.find((p) => p.isHuman);
+    const frontier = simStepRef.current * FIXED_PHYSICS_DT + physicsAccumRef.current;
+    inputQueueRef.current.push(frontier, buildHumanInput(human, performance.now()));
+  }, [buildHumanInput]);
 
   // Initialize showcase match + check ?autostart=1
   useEffect(() => {
@@ -490,7 +572,7 @@ export default function App() {
     const frame = (now: number) => {
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
-      const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+      const dt = Math.min(Math.max(rawDt, 0.001), 0.25);
 
       const st = matchRef.current;
       const currentShell = shellRef.current;
@@ -501,68 +583,26 @@ export default function App() {
 
       if (st && !isFrozen && (currentShell === 'title' || currentShell === 'playing')) {
         drawnWhileFrozen = false;
-        const inputs: Record<string, PlayerInput> = {};
-
-        for (const p of st.players) {
-          if (p.isHuman && currentShell === 'playing') {
-            const ks = keysRef.current;
-            const ti = touchInputRef.current;
-            let gpLeft = false;
-            let gpRight = false;
-            let gpJump = false;
-            let gpHeavy = false;
-            let gpSpinLeft = false;
-            let gpSpinRight = false;
-            let gpAim: number | null = null;
-            const gps = navigator.getGamepads ? navigator.getGamepads() : [];
-            const gp = gps?.[0];
-            if (gp) {
-              gpLeft = gp.axes[0] < -0.35 || Boolean(gp.buttons[14]?.pressed);
-              gpRight = gp.axes[0] > 0.35 || Boolean(gp.buttons[15]?.pressed);
-              gpJump = Boolean(gp.buttons[0]?.pressed || gp.buttons[12]?.pressed);
-              gpHeavy = Boolean(gp.buttons[2]?.pressed || gp.buttons[7]?.pressed);
-              gpSpinLeft = Boolean(gp.buttons[4]?.pressed);
-              gpSpinRight = Boolean(gp.buttons[5]?.pressed);
-              if (gp.axes.length >= 4 && Math.hypot(gp.axes[2], gp.axes[3]) > 0.35) {
-                gpAim = Math.atan2(gp.axes[3], gp.axes[2]);
-              }
+        // Poll-latch this frame's device state (the gamepad has no
+        // events, so it latches here; keyboard/touch latch at event time),
+        // then let the fixed steps consume latched snapshots in order.
+        latchInputSnapshot();
+        const events = stepMatchFixed(st, dt, {}, physicsAccumRef, {
+          stepCounterRef: simStepRef,
+          droppedSecondsRef: droppedSimSecondsRef,
+          inputForStep: (_stepIndex, simTimeSec) => {
+            const humanInput =
+              currentShell === 'playing'
+                ? inputQueueRef.current.inputForStep(simTimeSec)
+                : null;
+            const inputs: Record<string, PlayerInput> = {};
+            for (const p of st.players) {
+              inputs[p.id] =
+                p.isHuman && humanInput ? humanInput : computeAiInput(st, p);
             }
-
-            const spinLeft = ks.has('KeyQ') || ks.has('KeyJ') || Boolean(ti.spinLeft) || gpSpinLeft;
-            const spinRight = ks.has('KeyF') || ks.has('KeyL') || Boolean(ti.spinRight) || gpSpinRight;
-            const ptr = pointerAimRef.current;
-            const pointerAim =
-              !spinLeft && !spinRight && gpAim === null && now < ptr.activeUntil
-                ? Math.atan2(ptr.arenaY - p.y, ptr.arenaX - p.x)
-                : gpAim;
-
-            inputs[p.id] = {
-              left: ks.has('ArrowLeft') || ks.has('KeyA') || ti.left || gpLeft,
-              right: ks.has('ArrowRight') || ks.has('KeyD') || ti.right || gpRight,
-              up:
-                ks.has('ArrowUp') ||
-                ks.has('KeyW') ||
-                ks.has('Space') ||
-                ti.up ||
-                gpJump,
-              down: ks.has('ArrowDown') || ks.has('KeyS') || ti.down,
-              heavy:
-                ks.has('ShiftLeft') ||
-                ks.has('ShiftRight') ||
-                ks.has('KeyX') ||
-                ti.heavy ||
-                gpHeavy,
-              emote: ks.has('KeyE') || ti.emote,
-              spinLeft,
-              spinRight,
-              aimAngle: pointerAim,
-            };
-          } else {
-            inputs[p.id] = computeAiInput(st, p);
-          }
-        }
-
-        const events = stepMatchFixed(st, dt, inputs, physicsAccumRef);
+            return inputs;
+          },
+        });
 
         if (currentShell === 'playing') {
           if (events.bounceBoosts > 0) soundEngine.playBounceBoost();
@@ -672,7 +712,7 @@ export default function App() {
       ro.disconnect();
       window.cancelAnimationFrame(rafId);
     };
-  }, [buildSnapshot, finalizeMatch]);
+  }, [buildSnapshot, finalizeMatch, latchInputSnapshot]);
 
   // Unified Keyboard Input + Focus Hygiene
   useEffect(() => {
@@ -704,6 +744,7 @@ export default function App() {
         }
         if (shellRef.current === 'playing') {
           keysRef.current.clear();
+          latchInputSnapshot();
           setShellState('paused');
           return;
         }
@@ -735,10 +776,12 @@ export default function App() {
         e.preventDefault();
       }
       keysRef.current.add(e.code);
+      latchInputSnapshot();
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.code);
+      latchInputSnapshot();
     };
 
     const onMouseMove = (e: MouseEvent) => {
@@ -769,6 +812,8 @@ export default function App() {
         spinLeft: false,
         spinRight: false,
       };
+      touchMoveXRef.current = 0;
+      latchInputSnapshot();
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -783,7 +828,7 @@ export default function App() {
       window.removeEventListener('blur', clearKeys);
       document.removeEventListener('visibilitychange', clearKeys);
     };
-  }, [lobbyOpen, studioOpen, startPlayMatch]);
+  }, [lobbyOpen, studioOpen, startPlayMatch, latchInputSnapshot]);
 
   // WebSocket Room Connector
   const connectToRoomWs = useCallback((code: string) => {
@@ -930,6 +975,11 @@ export default function App() {
           onToggleTouchControls={() => setTouchControlsEnabled((t) => !t)}
           onTouchInput={(key, pressed) => {
             touchInputRef.current[key] = pressed;
+            latchInputSnapshot();
+          }}
+          onTouchAnalog={(moveX) => {
+            touchMoveXRef.current = shapeAnalog(moveX);
+            latchInputSnapshot();
           }}
         />
       )}
