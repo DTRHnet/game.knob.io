@@ -266,3 +266,25 @@ test('buildRecordedMatch attaches MMR only when rated', () => {
   assert.equal(unrated.entries[0].mmrBefore, null);
   assert.equal(unrated.entries[0].mmrAfter, null);
 });
+
+test('buildRecordedMatch carries the room mode into the record', () => {
+  // The server builds the record from the finished room match; the
+  // mode it passes is the room's mode, and it must land on the record
+  // unchanged for every mode — this is the value rankingdb persists.
+  for (const mode of ['classic', 'survival', 'koth', 'ctf', 'arcade'] as const) {
+    const record = buildRecordedMatch({
+      id: `m-${mode}`,
+      roomCode: 'KNOB-1',
+      mapName: 'Glacier Spire',
+      mode,
+      ranked: true,
+      rated: true,
+      season: SEASON,
+      playedAt: '2026-01-05T12:00:00.000Z',
+      results: [{ name: 'A', won: true, knockouts: 0, deaths: 0 }],
+      mmrBeforeByHandle: { A: 1200 },
+      mmrAfterByHandle: { A: 1226 },
+    });
+    assert.equal(record.mode, mode);
+  }
+});

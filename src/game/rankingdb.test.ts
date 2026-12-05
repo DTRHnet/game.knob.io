@@ -2,13 +2,17 @@
  * Ranking store (plan §6): SQLite persistence for profiles, claim
  * secrets and the append-only match record. The load-bearing property
  * is idempotency — recording the same match twice must not double a
- * rating — plus plain round-trips for everything else.
+ * rating — plus plain round-trips for everything else. Mode coverage
+ * lives here too: every mode records distinctly, and a store created
+ * before the mode column existed is migrated with its rows
+ * backfilled 'classic'.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { RankingDb } from './rankingdb';
 import {
   buildGlobalBoard,
@@ -178,6 +182,135 @@ test('season archive stores and returns standings', () => {
     assert.equal(archived[0].mmr, 1500);
     assert.equal(archived[1].ratedMatches, 11);
     assert.equal(db.listArchived('Season 2').length, 0);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('recordMatch records each mode distinctly', () => {
+  const { dir, file } = tmpDb();
+  const db = new RankingDb(file);
+  try {
+    // Per-mode boards are deferred, but the mode has to be in the
+    // record from the day the match is played — it cannot be
+    // reconstructed later. Every mode must round-trip as itself,
+    // not collapse into the classic fixture's value.
+    const modes = ['classic', 'survival', 'koth', 'ctf', 'arcade'] as const;
+    for (const mode of modes) {
+      assert.equal(
+        db.recordMatch({ ...sampleMatch(`m-${mode}`), mode }),
+        true
+      );
+    }
+    const matches = db.listMatches();
+    assert.deepEqual(
+      matches.map((m) => m.mode),
+      [...modes]
+    );
+    // A non-classic record keeps its entries and rating chain intact.
+    const koth = matches.find((m) => m.mode === 'koth');
+    assert.ok(koth);
+    assert.deepEqual(koth, { ...sampleMatch('m-koth'), mode: 'koth' });
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migration: a store created before the mode column gains it, backfilled classic', () => {
+  const { dir, file } = tmpDb();
+  // Build the pre-mode schema by hand: match_results with no mode
+  // column at all, one match already recorded in it.
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`
+    CREATE TABLE match_results (
+      id TEXT PRIMARY KEY,
+      room_code TEXT NOT NULL,
+      map_name TEXT NOT NULL,
+      ranked INTEGER NOT NULL,
+      rated INTEGER NOT NULL,
+      season TEXT NOT NULL,
+      played_at TEXT NOT NULL
+    );
+  `);
+  legacy
+    .prepare(
+      'INSERT INTO match_results ' +
+        '(id, room_code, map_name, ranked, rated, season, played_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      'legacy-1',
+      'KNOB-7',
+      'Glacier Spire',
+      1,
+      1,
+      'Season 1',
+      '2026-01-01T00:00:00.000Z'
+    );
+  legacy.close();
+
+  const db = new RankingDb(file);
+  try {
+    const matches = db.listMatches();
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].id, 'legacy-1');
+    assert.equal(matches[0].mode, 'classic');
+
+    // New records write their real mode into the migrated table.
+    assert.equal(
+      db.recordMatch({ ...sampleMatch('m-new'), mode: 'koth' }),
+      true
+    );
+    assert.equal(db.listMatches()[1].mode, 'koth');
+  } finally {
+    db.close();
+  }
+
+  // The column is really in the schema now, not patched over in code.
+  const check = new DatabaseSync(file, { readOnly: true });
+  try {
+    const cols = check
+      .prepare('PRAGMA table_info(match_results)')
+      .all() as unknown as Array<{ name: string }>;
+    assert.ok(cols.some((c) => c.name === 'mode'));
+  } finally {
+    check.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migration: NULL modes in an existing column are repaired to classic', () => {
+  const { dir, file } = tmpDb();
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`
+    CREATE TABLE match_results (
+      id TEXT PRIMARY KEY,
+      room_code TEXT NOT NULL,
+      map_name TEXT NOT NULL,
+      mode TEXT,
+      ranked INTEGER NOT NULL,
+      rated INTEGER NOT NULL,
+      season TEXT NOT NULL,
+      played_at TEXT NOT NULL
+    );
+  `);
+  legacy
+    .prepare(
+      'INSERT INTO match_results ' +
+        '(id, room_code, map_name, mode, ranked, rated, season, played_at) ' +
+        'VALUES (?, ?, ?, NULL, ?, ?, ?, ?)'
+    )
+    .run('legacy-null', 'KNOB-8', 'Glacier Spire', 1, 0, 'Season 1',
+      '2026-01-02T00:00:00.000Z');
+  legacy.close();
+
+  const db = new RankingDb(file);
+  try {
+    const matches = db.listMatches();
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].mode, 'classic');
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

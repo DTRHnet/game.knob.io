@@ -11,6 +11,16 @@
  * and only its competitive fields are competitive data.
  *
  * Uses Node's built-in node:sqlite (Node >= 22.5) — no native deps.
+ *
+ * Mode recording: every match row carries the room's game mode. The
+ * column is part of the CREATE TABLE for fresh stores, and
+ * migrateMatchResultsMode() is the upgrade path for a store whose
+ * match_results table predates it — existing rows are backfilled
+ * 'classic', the only mode the pre-mode recorder could have been
+ * playing under. Per-mode boards stay deferred until a mode has real
+ * ranked traffic and a per-mode ranking metric exists; recording the
+ * mode now is what makes that later switch possible at all, because
+ * unrecorded matches can never be backfilled after the fact.
  */
 import { DatabaseSync } from 'node:sqlite';
 import type { PlayerProfile, ServerReplay, ServerReplaySummary } from './types';
@@ -109,6 +119,31 @@ export class RankingDb {
         payload TEXT NOT NULL
       );
     `);
+    this.migrateMatchResultsMode();
+  }
+
+  /**
+   * Guarantee the match record carries a mode for every row. A store
+   * whose match_results table was created without the column gets it
+   * via ALTER TABLE: SQLite fills existing rows with the column
+   * default, so pre-mode matches are backfilled 'classic' in place —
+   * they were recorded before modes were captured, and classic is
+   * the honest value for them. A nullable mode column (hand-made or
+   * experimental stores) gets the same treatment for its NULL rows.
+   * Idempotent: on a current store both steps are no-ops.
+   */
+  private migrateMatchResultsMode(): void {
+    const columns = this.db
+      .prepare('PRAGMA table_info(match_results)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === 'mode')) {
+      this.db.exec(
+        "ALTER TABLE match_results ADD COLUMN mode TEXT NOT NULL DEFAULT 'classic'"
+      );
+    }
+    this.db.exec(
+      "UPDATE match_results SET mode = 'classic' WHERE mode IS NULL"
+    );
   }
 
   close(): void {
