@@ -8,6 +8,10 @@ import {
   PlayerProfile,
 } from '../game/types';
 import { generateProceduralMap } from '../game/maps';
+import { CASUAL_SOLO_WAIT_MS } from '../game/matchmaking';
+
+/** Seconds a solo waiter must wait before the start-with-bots hatch shows. */
+const BOT_START_WAIT_SEC = Math.floor(CASUAL_SOLO_WAIT_MS / 1000);
 
 interface LobbyModalProps {
   profile: PlayerProfile;
@@ -31,6 +35,9 @@ interface LobbyModalProps {
   onFindMatch: () => void;
   onCancelMatchmake: () => void;
   matchmaking: boolean;
+  queueStatus: { position: number; poolSize: number; ranked: boolean } | null;
+  queueElapsedSec: number;
+  onStartWithBots: () => void;
   onSpectateLobby: (code: string) => void;
   onSendChat: (text: string) => void;
   onKickPlayer: (playerId: string) => void;
@@ -61,6 +68,9 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   onFindMatch,
   onCancelMatchmake,
   matchmaking,
+  queueStatus,
+  queueElapsedSec,
+  onStartWithBots,
   onSpectateLobby,
   onSendChat,
   onKickPlayer,
@@ -356,6 +366,29 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
               One server hosts every match (Ontario, Canada) — regions are
               labels only, and the queue pools everyone together.
             </p>
+
+            {matchmaking && queueStatus && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0E131E] border border-white/8 px-3.5 py-2.5 -mt-1">
+                <span className="text-xs text-slate-300">
+                  Position{' '}
+                  <strong className="text-white">{queueStatus.position}</strong>{' '}
+                  of{' '}
+                  <strong className="text-white">{queueStatus.poolSize}</strong>{' '}
+                  in the {queueStatus.ranked ? 'ranked' : 'quick play'} queue ·
+                  waiting {queueElapsedSec}s
+                </span>
+                {queueStatus.poolSize === 1 &&
+                  queueElapsedSec >= BOT_START_WAIT_SEC && (
+                    <button
+                      type="button"
+                      onClick={onStartWithBots}
+                      className="px-3 py-1.5 rounded-md bg-[#FF4D3D] hover:bg-[#ff6152] text-xs font-bold text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Start with bots
+                    </button>
+                  )}
+              </div>
+            )}
 
             {statusNotice && (
               <div className="text-xs text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 rounded-lg px-3 py-2">

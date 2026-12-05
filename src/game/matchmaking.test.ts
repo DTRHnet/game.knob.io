@@ -127,3 +127,36 @@ test('leave removes, re-join replaces, position is per-pool FIFO', () => {
   assert.equal(q.positionOf(a.connId), 0);
   assert.equal(q.has(b.connId), true);
 });
+
+test('takeSolo: a lone waiter can be taken out as a one-human group', () => {
+  const q = new MatchmakingQueue();
+  const a = entry({ ranked: true, joinedAt: T0 });
+  q.join(a);
+  const group = q.takeSolo(a.connId);
+  assert.equal(group?.length, 1);
+  assert.equal(group?.[0].connId, a.connId);
+  assert.equal(q.has(a.connId), false);
+  assert.equal(q.poolSize(true), 0);
+});
+
+test('takeSolo: refuses when the pool has other waiters or conn is absent', () => {
+  const q = new MatchmakingQueue();
+  const a = entry({ joinedAt: T0 });
+  const b = entry({ joinedAt: T0 + 100 });
+  q.join(a);
+  q.join(b);
+  assert.equal(q.takeSolo(a.connId), null);
+  assert.equal(q.poolSize(true), 2);
+  assert.equal(q.takeSolo('nobody'), null);
+});
+
+test('takeSolo: pools stay independent — a casual waiter does not block a ranked solo', () => {
+  const q = new MatchmakingQueue();
+  const r = entry({ ranked: true, joinedAt: T0 });
+  const c = entry({ ranked: false, joinedAt: T0 });
+  q.join(r);
+  q.join(c);
+  const group = q.takeSolo(r.connId);
+  assert.equal(group?.[0].connId, r.connId);
+  assert.equal(q.poolSize(false), 1);
+});

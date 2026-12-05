@@ -543,9 +543,12 @@ function formQueuedMatch(group: QueueEntry[]): void {
       {
         id: `q-${Date.now()}`,
         sender: 'System',
-        text: ranked
-          ? 'Ranked queue match formed. Ratings are on the line.'
-          : 'Quick play match formed.',
+        text:
+          group.length === 1
+            ? 'Solo start — bots fill the other seats. This match is not rated.'
+            : ranked
+              ? 'Ranked queue match formed. Ratings are on the line.'
+              : 'Quick play match formed.',
         time: new Date().toTimeString().slice(0, 5),
       },
     ],
@@ -1028,6 +1031,15 @@ async function startServer() {
             poolSize: matchmaking.poolSize(ranked),
           })
         );
+      } else if (msg.type === 'queue:startBots') {
+        // "Start with bots" escape hatch: a player who is the only
+        // waiter in their pool can end the wait immediately with a
+        // bot-filled match. takeSolo refuses when anyone else is in
+        // the pool — normal pairing owns that case. A one-human match
+        // is never rated (finishRoomMatch requires >= 2 humans), so
+        // this is safe for the ranked pool too.
+        const solo = matchmaking.takeSolo(meta.playerId);
+        if (solo) formQueuedMatch(solo);
       } else if (msg.type === 'queue:leave') {
         matchmaking.leave(meta.playerId);
       } else if (msg.type === 'match:spectate') {

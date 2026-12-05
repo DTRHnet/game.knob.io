@@ -68,6 +68,28 @@ export class MatchmakingQueue {
     return this.pool.some((e) => e.connId === connId);
   }
 
+  /** The queued entry for a connection, or undefined when not queued. */
+  entryOf(connId: string): QueueEntry | undefined {
+    return this.pool.find((e) => e.connId === connId);
+  }
+
+  /**
+   * The "start with bots" escape hatch: when a connection is the ONLY
+   * entry in its pool, take it out as a one-human group so the server
+   * can form an immediate bot-filled match (bots backfill the seats,
+   * as in P1; a one-human match is never rated — plan §6 — so this is
+   * safe even for the ranked pool). Returns null when the connection
+   * is not queued or its pool has other waiters: with company present,
+   * normal pairing owns the outcome, not the hatch.
+   */
+  takeSolo(connId: string): QueueEntry[] | null {
+    const entry = this.entryOf(connId);
+    if (!entry) return null;
+    if (this.poolSize(entry.ranked) !== 1) return null;
+    this.removeGroup([entry]);
+    return [entry];
+  }
+
   poolSize(ranked: boolean): number {
     return this.pool.filter((e) => e.ranked === ranked).length;
   }

@@ -358,3 +358,32 @@ test(
     }
   }
 );
+
+test(
+  'queue:startBots turns a lone ranked wait into an unrated bot match',
+  { timeout: 120000 },
+  async () => {
+    const server = await bootServer(3215);
+    let solo: TestClient | undefined;
+    try {
+      solo = new TestClient(3215);
+      await solo.open();
+      solo.send({ type: 'queue:join', ranked: true, name: 'SoloBot' });
+      const waiting = await solo.waitFor((m) => m.type === 'queue:waiting');
+      assert.equal(waiting.position, 1);
+      assert.equal(waiting.poolSize, 1);
+
+      solo.send({ type: 'queue:startBots' });
+      const matched = await solo.waitFor((m) => m.type === 'queue:matched', 15000);
+      const room = matched.room as { code: string; ranked: boolean };
+      assert.ok(room.code, 'a room formed from the bot-start request');
+      await solo.waitFor((m) => m.type === 'match:begin', 15000);
+      const snap = await solo.waitFor((m) => m.type === 'match:snapshot', 15000);
+      const players = (snap.snapshot as { players: unknown[] }).players;
+      assert.ok(players.length >= 2, 'bots backfilled the other seats');
+    } finally {
+      solo?.close();
+      stopServer(server);
+    }
+  }
+);

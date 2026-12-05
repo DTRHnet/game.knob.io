@@ -137,6 +137,30 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [spectatorMode, setSpectatorMode] = useState(false);
   const [queueSearching, setQueueSearching] = useState(false);
+  // Live queue status from the server's queue:waiting payloads, plus a
+  // client-side clock for the elapsed wait (the server payload carries
+  // position/poolSize/ranked; the wait length is ours to count).
+  const [queueStatus, setQueueStatus] = useState<{
+    position: number;
+    poolSize: number;
+    ranked: boolean;
+  } | null>(null);
+  const [queueJoinedAt, setQueueJoinedAt] = useState<number | null>(null);
+  const [queueNow, setQueueNow] = useState(() => Date.now());
+
+  // Tick once a second while searching so the lobby's elapsed-wait
+  // line (and the start-with-bots threshold) stays live.
+  useEffect(() => {
+    if (!queueSearching) return;
+    setQueueNow(Date.now());
+    const t = setInterval(() => setQueueNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [queueSearching]);
+
+  const queueElapsedSec =
+    queueJoinedAt !== null
+      ? Math.max(0, Math.floor((queueNow - queueJoinedAt) / 1000))
+      : 0;
   const [touchControlsEnabled, setTouchControlsEnabled] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false
   );
@@ -981,8 +1005,20 @@ export default function App() {
         // there is nothing local to start here.
       } else if (msg.type === 'queue:waiting') {
         setQueueSearching(true);
+        if (
+          typeof msg.position === 'number' &&
+          typeof msg.poolSize === 'number'
+        ) {
+          setQueueStatus({
+            position: msg.position,
+            poolSize: msg.poolSize,
+            ranked: msg.ranked === true,
+          });
+        }
       } else if (msg.type === 'queue:matched' && msg.room) {
         setQueueSearching(false);
+        setQueueStatus(null);
+        setQueueJoinedAt(null);
         setActiveRoom(msg.room as LobbyRoomSummary);
       } else if (msg.type === 'match:begin' && msg.map && msg.config && msg.seeds) {
         startNetMatch(
@@ -1030,6 +1066,8 @@ export default function App() {
       ws.onclose = () => {
         setWsConnected(false);
         setQueueSearching(false);
+        setQueueStatus(null);
+        setQueueJoinedAt(null);
       };
     },
     [handleWsMessage]
@@ -1075,6 +1113,8 @@ export default function App() {
   const connectQueueWs = useCallback(
     (ranked: boolean) => {
       setQueueSearching(true);
+      setQueueStatus(null);
+      setQueueJoinedAt(Date.now());
       openSocket((ws) => {
         ws.send(
           JSON.stringify({
@@ -1091,7 +1131,17 @@ export default function App() {
 
   const handleCancelQueue = useCallback(() => {
     setQueueSearching(false);
+    setQueueStatus(null);
+    setQueueJoinedAt(null);
     wsRef.current?.send(JSON.stringify({ type: 'queue:leave' }));
+  }, []);
+
+  // "Start with bots" escape hatch: ask the server to form an
+  // immediate bot-filled match from our queue entry. The server only
+  // honours it while we are the sole waiter in our pool; the reply is
+  // the ordinary queue:matched → match:begin flow.
+  const handleStartWithBots = useCallback(() => {
+    wsRef.current?.send(JSON.stringify({ type: 'queue:startBots' }));
   }, []);
 
   const handleCreateLobby = async (opts: { isPrivate: boolean; name: string }) => {
@@ -1277,6 +1327,9 @@ export default function App() {
           onFindMatch={() => connectQueueWs(rankedQueue)}
           onCancelMatchmake={handleCancelQueue}
           matchmaking={queueSearching}
+          queueStatus={queueStatus}
+          queueElapsedSec={queueElapsedSec}
+          onStartWithBots={handleStartWithBots}
           onSpectateLobby={(code) => connectSpectateWs(code)}
           onSendChat={(text) =>
             wsRef.current?.send(JSON.stringify({ type: 'lobby:chat', text }))
