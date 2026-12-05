@@ -229,8 +229,8 @@ function metaByConnId(connId: string): ClientMeta | undefined {
  * pre-flight demand check for this chunk found zero recorded joins
  * because nothing recorded them. These counters are the measurement:
  * incremented on every spectator join and every spectator chat send,
- * mirrored to stdout as [knob] lines (journalctl -u knob on the Pi),
- * and surfaced on /api/health. */
+ * mirrored to stdout as [knob] lines (the service's stdout is
+ * /var/log/knob/knob.log on the Pi), and surfaced on /api/health. */
 const spectatorStats = { joins: 0, chatSends: 0 };
 
 /** Live spectator connections attached to a room (plan §7-P3). */
