@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ArcadeModifier, GameMode, PlayerState } from '../game/types';
 import { TouchJoysticks } from './TouchJoysticks';
 
@@ -41,6 +41,17 @@ interface GameHudProps {
     pressed: boolean
   ) => void;
   onTouchAnalog?: (moveX: number) => void;
+  /** Room chat for spectators (2026-12-05): while watching a live
+   *  match the lobby modal is closed, so without this panel a
+   *  spectator had no way to send room chat at all. */
+  chatMessages?: Array<{
+    id: string;
+    sender: string;
+    text: string;
+    time: string;
+    spectator?: boolean;
+  }>;
+  onSendChat?: (text: string) => void;
 }
 
 const MODIFIER_NAME: Record<ArcadeModifier, string> = {
@@ -63,7 +74,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleTouchControls,
   onTouchInput,
   onTouchAnalog,
+  chatMessages,
+  onSendChat,
 }) => {
+  const [chatText, setChatText] = useState('');
   const mins = Math.floor(hud.timeRemaining / 60);
   const secs = Math.floor(hud.timeRemaining % 60)
     .toString()
@@ -229,6 +243,56 @@ export const GameHud: React.FC<GameHudProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Spectator room chat (2026-12-05): last messages + send box,
+          shown only while spectating a live room. */}
+      {spectatorMode && onSendChat && (
+        <div
+          className="pointer-events-auto self-start w-72 max-w-[80vw] rounded-lg border border-white/10 p-2 flex flex-col gap-1.5"
+          style={{ background: 'rgba(14, 18, 27, 0.88)' }}
+        >
+          <div className="max-h-24 overflow-y-auto text-[11px] space-y-0.5">
+            {(chatMessages ?? []).slice(-4).map((c) => (
+              <div key={c.id} className="text-slate-300">
+                <strong className="text-white mr-1">{c.sender}:</strong>
+                {c.spectator && (
+                  <span className="text-cyan-300 text-[10px] font-semibold mr-1">
+                    watching
+                  </span>
+                )}
+                <span>{c.text}</span>
+              </div>
+            ))}
+            {(chatMessages ?? []).length === 0 && (
+              <div className="text-slate-500">Room chat</div>
+            )}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!chatText.trim()) return;
+              onSendChat(chatText);
+              setChatText('');
+            }}
+            className="flex gap-1.5"
+          >
+            <input
+              type="text"
+              aria-label="Spectator Room Chat Message"
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              placeholder="Chat as spectator..."
+              className="flex-1 min-w-0 bg-[#141B29] border border-white/12 rounded-md px-2 py-1 text-[11px] text-white"
+            />
+            <button
+              type="submit"
+              className="px-2.5 py-1 rounded-md bg-[#1F293D] text-[11px] font-semibold text-white cursor-pointer"
+            >
+              Send
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Bottom Perimeter Row: Player Stock & Objective Strip + Optional Touch Controls */}
       <div className="flex flex-col gap-3">

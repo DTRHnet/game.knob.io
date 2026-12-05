@@ -464,6 +464,11 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                     <div key={c.id} className="text-slate-300">
                       <span className="text-slate-500 font-mono mr-1.5">{c.time}</span>
                       <strong className="text-white mr-1">{c.sender}:</strong>
+                      {c.spectator && (
+                        <span className="text-cyan-300 text-[10px] font-semibold mr-1">
+                          watching
+                        </span>
+                      )}
                       <span>{c.text}</span>
                     </div>
                   ))}

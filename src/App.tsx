@@ -1181,6 +1181,10 @@ export default function App() {
           hud={hud}
           muted={muted}
           spectatorMode={spectatorMode}
+          chatMessages={activeRoom?.chat}
+          onSendChat={(text) =>
+            wsRef.current?.send(JSON.stringify({ type: 'lobby:chat', text }))
+          }
           touchControlsEnabled={touchControlsEnabled}
           onToggleMute={() =>
             setMuted((prev) => {

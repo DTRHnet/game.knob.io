@@ -223,6 +223,16 @@ function metaByConnId(connId: string): ClientMeta | undefined {
   return undefined;
 }
 
+/** Spectator instrumentation (2026-12-05 spectator-chat chunk): P3
+ * shipped spectating with no server-side logging at all, so whether
+ * anyone ever spectates was unanswerable from the Pi's logs — the
+ * pre-flight demand check for this chunk found zero recorded joins
+ * because nothing recorded them. These counters are the measurement:
+ * incremented on every spectator join and every spectator chat send,
+ * mirrored to stdout as [knob] lines (journalctl -u knob on the Pi),
+ * and surfaced on /api/health. */
+const spectatorStats = { joins: 0, chatSends: 0 };
+
 /** Live spectator connections attached to a room (plan §7-P3). */
 function spectatorCount(code: string): number {
   let n = 0;
@@ -578,7 +588,12 @@ async function startServer() {
 
   // API Routes
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, lobbies: lobbies.size });
+    res.json({
+      ok: true,
+      lobbies: lobbies.size,
+      spectatorJoins: spectatorStats.joins,
+      spectatorChatSends: spectatorStats.chatSends,
+    });
   });
 
   app.get('/api/maps', (_req, res) => {
@@ -925,6 +940,14 @@ async function startServer() {
           ws.send(JSON.stringify({ type: 'lobby:error', error: `Room ${code} not found` }));
         }
       } else if (msg.type === 'lobby:chat' && meta.roomCode) {
+        // Room chat is for everyone attached to the room — players AND
+        // spectators. A spectator's attachment is meta.roomCode plus the
+        // spectating flag; holding no seat never blocked this handler,
+        // but until the 2026-12-05 chunk the spectator client had no
+        // chat input while watching a match, so in practice spectator
+        // chat silently went nowhere. Entries from spectators are
+        // flagged so clients can badge them, and sends are counted
+        // (spectatorStats) so spectating leaves evidence.
         const room = lobbies.get(meta.roomCode);
         if (!room) return;
         const { clean, flagged } = filterProfanity(String(msg.text || ''));
@@ -934,9 +957,16 @@ async function startServer() {
           sender: meta.playerName,
           text: flagged ? `${clean} (moderated)` : clean,
           time: new Date().toTimeString().slice(0, 5),
+          spectator: meta.spectating,
         };
         room.chat.push(entry);
         if (room.chat.length > 30) room.chat.shift();
+        if (meta.spectating) {
+          spectatorStats.chatSends += 1;
+          console.log(
+            `[knob] spectator chat room=${meta.roomCode} name=${meta.playerName} sends=${spectatorStats.chatSends}`
+          );
+        }
         broadcastRoom(meta.roomCode, { type: 'lobby:state', room });
       } else if (msg.type === 'lobby:update' && meta.roomCode) {
         const room = lobbies.get(meta.roomCode);
@@ -1022,6 +1052,10 @@ async function startServer() {
         meta.roomCode = code;
         meta.spectating = true;
         meta.playerName = String(msg.name || meta.playerName).slice(0, 20);
+        spectatorStats.joins += 1;
+        console.log(
+          `[knob] spectator join room=${code} name=${meta.playerName} joins=${spectatorStats.joins}`
+        );
         ws.send(
           JSON.stringify({ type: 'lobby:state', room, selfId: meta.playerId, spectating: true })
         );

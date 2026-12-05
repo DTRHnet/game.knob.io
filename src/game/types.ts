@@ -589,7 +589,14 @@ export interface LobbyRoomSummary {
   maxPlayers: number;
   isPrivate: boolean;
   players: Array<{ id: string; name: string; color: string; ready: boolean }>;
-  chat: Array<{ id: string; sender: string; text: string; time: string }>;
+  chat: Array<{
+    id: string;
+    sender: string;
+    text: string;
+    time: string;
+    /** True when the sender was spectating the room (2026-12-05). */
+    spectator?: boolean;
+  }>;
   /** Decoration added by GET /api/lobbies (plan §7-P3): a match is
    *  running in this room right now, so it can be spectated. */
   live?: boolean;
