@@ -1307,8 +1307,10 @@ export default function App() {
       {(shellState === 'playing' || shellState === 'gameover') &&
         showNetDebug &&
         netStats && (
+        // z-40: above the OutcomeModal dim (z-30) so the frozen stats stay
+        // legible on the gameover screen instead of faint under the overlay.
         <div
-          className="fixed left-3 bottom-3 z-10 pointer-events-none rounded-lg border border-white/10 px-3 py-2 font-mono text-[11px] leading-5 text-slate-200"
+          className="fixed left-3 bottom-3 z-40 pointer-events-none rounded-lg border border-white/10 px-3 py-2 font-mono text-[11px] leading-5 text-slate-200"
           style={{ background: 'rgba(14, 18, 27, 0.88)' }}
         >
           <div>
