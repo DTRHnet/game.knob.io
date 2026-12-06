@@ -9,7 +9,7 @@ import {
   sanitizeInput,
 } from './netmatch';
 import { createMatchState, stepMatch, type PlayerSeed } from './physics';
-import { mergeClientProfilePost } from './profile';
+import { mergeClientProfilePost, SERVER_REGION } from './profile';
 import type {
   LobbyRoomSummary,
   MatchConfig,
@@ -201,7 +201,7 @@ test('RoomMatch: match finishes and produces per-human results', () => {
   assert.equal(match.tick, tick);
 });
 
-test('mergeClientProfilePost: forged MMR and stats are ignored, cosmetics apply', () => {
+test('mergeClientProfilePost: forged MMR, stats and region are ignored, cosmetics apply', () => {
   const current: PlayerProfile = {
     id: 'usr-alice',
     handle: 'Alice',
@@ -242,6 +242,6 @@ test('mergeClientProfilePost: forged MMR and stats are ignored, cosmetics apply'
   assert.equal(merged.totalKnockouts, 30);
   assert.equal(merged.tier, 'Gold');
   assert.deepEqual(merged.mapStats, current.mapStats);
-  assert.equal(merged.region, 'EU-Central');
+  assert.equal(merged.region, SERVER_REGION);
   assert.equal(merged.loadout.color, '#123456');
 });

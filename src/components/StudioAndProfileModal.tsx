@@ -14,6 +14,7 @@ import {
   TrailStyle,
 } from '../game/types';
 import { MapEditor } from './MapEditor';
+import { SERVER_LOCATION, SERVER_REGION } from '../game/profile';
 
 export type StudioTab = 'editor' | 'profile' | 'replays' | 'rankings';
 
@@ -82,7 +83,6 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
 }) => {
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [handleInput, setHandleInput] = useState(profile.handle);
-  const [regionInput, setRegionInput] = useState(profile.region);
   const [loadout, setLoadout] = useState<CosmeticLoadout>(profile.loadout);
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
 
@@ -382,7 +382,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
               {/* Identity & Meaningful Career Stats */}
               <div className="lg:col-span-6 space-y-5">
                 <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4 space-y-3">
-                  <h3 className="text-sm font-bold text-white">Player Identity & Region</h3>
+                  <h3 className="text-sm font-bold text-white">Player Identity</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="flex flex-col gap-1 text-xs text-slate-400">
                       Pilot Handle
@@ -393,20 +393,15 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                         className="bg-[#141B29] border border-white/12 rounded-md px-3 py-2 text-sm text-white"
                       />
                     </label>
-                    <label className="flex flex-col gap-1 text-xs text-slate-400">
-                      Matchmaking Region
-                      <select
-                        value={regionInput}
-                        onChange={(e) => setRegionInput(e.target.value)}
-                        className="bg-[#141B29] border border-white/12 rounded-md px-3 py-2 text-sm text-white"
-                      >
-                        <option value="NA-West">NA-West</option>
-                        <option value="NA-East">NA-East</option>
-                        <option value="EU-Central">EU-Central</option>
-                        <option value="AP-East">AP-East</option>
-                        <option value="SA-East">SA-East</option>
-                      </select>
-                    </label>
+                    <div className="flex flex-col gap-1 text-xs text-slate-400">
+                      Server Region
+                      <div className="bg-[#141B29] border border-white/12 rounded-md px-3 py-2 text-sm text-white">
+                        {SERVER_REGION} · {SERVER_LOCATION}
+                      </div>
+                      <span className="text-[11px] text-slate-500">
+                        One server hosts every match — there is no region to pick.
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between pt-1">
@@ -420,7 +415,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                       onClick={async () => {
                         await onSaveProfile({
                           handle: handleInput.trim() || profile.handle,
-                          region: regionInput,
+                          region: SERVER_REGION,
                           loadout,
                         });
                         setProfileNotice('Profile & cosmetics saved.');

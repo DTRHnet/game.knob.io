@@ -10,7 +10,7 @@ import { RoomMatch } from './src/game/matchroom';
 import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
 import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
 import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
-import { mergeClientProfilePost } from './src/game/profile';
+import { mergeClientProfilePost, SERVER_REGION } from './src/game/profile';
 import { RankingDb } from './src/game/rankingdb';
 import {
   PLACEMENT_MATCHES,
@@ -105,13 +105,13 @@ function persistSecret(handle: string): void {
   if (s) rankingDb.saveSecret(handle, s);
 }
 
-function getOrCreateProfile(handle: string, region = 'NA-West'): PlayerProfile {
+function getOrCreateProfile(handle: string): PlayerProfile {
   const key = handle.trim() || 'Pilot';
   if (!store.profiles[key]) {
     store.profiles[key] = {
       id: `usr-${key.toLowerCase().replace(/[^a-z0-9]/g, '') || 'pilot'}`,
       handle: key,
-      region,
+      region: SERVER_REGION,
       mmr: 1200,
       tier: computeRankTier(1200),
       season: seasonNow,
@@ -135,18 +135,22 @@ function getOrCreateProfile(handle: string, region = 'NA-West'): PlayerProfile {
     saveStore(store);
     persistProfile(key);
   }
+  // Region honesty (plan §7-P3): one server hosts every match, so a
+  // stored profile keeps the server region — this also heals profiles
+  // saved before the pin, which may still carry a picked region.
+  store.profiles[key].region = SERVER_REGION;
   return store.profiles[key];
 }
 
 // Live in-memory lobbies backed by WebSocket server
 const lobbies = new Map<string, LobbyRoomSummary>();
 
-// Seed 2 open regional lobbies so the lobby browser is alive immediately
+// Seed 2 open lobbies so the lobby browser is alive immediately
 lobbies.set('KNOB-1042', {
   code: 'KNOB-1042',
-  name: 'West Coast Ranked Rotation',
+  name: 'Ranked Rotation',
   host: 'Kestrel',
-  region: 'NA-West',
+  region: SERVER_REGION,
   skillRange: '1100–1450 MMR',
   mode: 'classic',
   mapId: 'glacier-spire',
@@ -169,7 +173,7 @@ lobbies.set('KNOB-7719', {
   code: 'KNOB-7719',
   name: 'Pendulum Chaos Lab',
   host: 'Torque',
-  region: 'EU-Central',
+  region: SERVER_REGION,
   skillRange: 'Open / Casual',
   mode: 'arcade',
   mapId: 'pendulum-forge',
@@ -626,8 +630,7 @@ async function startServer() {
   });
 
   app.get('/api/profile/:handle', (req, res) => {
-    const region = typeof req.query.region === 'string' ? req.query.region : 'NA-West';
-    const profile = getOrCreateProfile(req.params.handle, region);
+    const profile = getOrCreateProfile(req.params.handle);
     res.json(profile);
   });
 
@@ -664,7 +667,7 @@ async function startServer() {
       return;
     }
     const handle = incoming.handle;
-    const current = getOrCreateProfile(handle, incoming.region ?? 'NA-West');
+    const current = getOrCreateProfile(handle);
     const presented =
       (typeof req.header('x-knob-token') === 'string' && req.header('x-knob-token')) ||
       incoming.claimToken ||
@@ -831,7 +834,7 @@ async function startServer() {
       code,
       name: (body.name || `${body.host || 'Pilot'}'s Room`).slice(0, 40),
       host: body.host || 'Pilot',
-      region: body.region || 'NA-West',
+      region: SERVER_REGION,
       skillRange: body.ranked ? 'Skill Matched' : 'Open / Casual',
       mode: body.mode || 'classic',
       mapId: body.mapId || 'glacier-spire',
@@ -1026,8 +1029,7 @@ async function startServer() {
           color: profile.loadout.color,
           mmr: profile.mmr,
           ranked,
-          region:
-            typeof msg.region === 'string' ? msg.region : profile.region,
+          region: profile.region,
           joinedAt: Date.now(),
         });
         ws.send(

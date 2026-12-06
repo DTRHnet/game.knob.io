@@ -363,8 +363,8 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-slate-500 -mt-2">
-              One server hosts every match (Ontario, Canada) — regions are
-              labels only, and the queue pools everyone together.
+              One server hosts every match (Ontario, Canada) — every lobby
+              runs on it, and the queue pools everyone together.
             </p>
 
             {matchmaking && queueStatus && (
@@ -533,7 +533,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
               </div>
             ) : (
               <div className="flex-1 flex flex-col gap-2">
-                <div className="text-xs font-semibold text-slate-300">Open Regional Lobbies</div>
+                <div className="text-xs font-semibold text-slate-300">Open Lobbies</div>
                 <div className="space-y-2 max-h-48 overflow-y-auto">
                   {publicLobbies.map((l) => (
                     <div

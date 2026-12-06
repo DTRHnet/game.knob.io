@@ -1,11 +1,18 @@
 /**
  * Profile write policy (plan §6): the server is the only writer of record
  * for anything competitive. Clients may describe themselves cosmetically
- * (loadout, region); MMR, tier, season and every accumulated stat are
+ * (loadout only); MMR, tier, season and every accumulated stat are
  * server-owned and are taken from the stored profile no matter what a
- * client posts. This module is the pure, testable half of that policy —
- * server.ts adds the claim-token check around it.
+ * client posts. Region is pinned too (plan §7-P3 region honesty): one
+ * server hosts every match, so there is no region to pick. This module
+ * is the pure, testable half of that policy — server.ts adds the
+ * claim-token check around it.
  */
+
+/** The one server: its region label, and where it actually runs. */
+export const SERVER_REGION = 'NA-East';
+export const SERVER_LOCATION = 'Ontario, Canada';
+
 import type { CosmeticLoadout, PlayerProfile } from './types';
 
 /** Fields a client post can never change. Kept as data so tests and the
@@ -13,6 +20,7 @@ import type { CosmeticLoadout, PlayerProfile } from './types';
 export const SERVER_OWNED_PROFILE_FIELDS = [
   'id',
   'handle',
+  'region',
   'mmr',
   'tier',
   'season',
@@ -52,21 +60,18 @@ function sanitizeLoadout(
 }
 
 /**
- * Merge a client profile post into the stored profile. Only `region` and
- * `loadout` can move; every server-owned field is carried from `current`
- * verbatim, so a forged `mmr: 9999` in the post is simply ignored.
+ * Merge a client profile post into the stored profile. Only `loadout`
+ * can move; region is pinned to the single server and every
+ * server-owned field is carried from `current` verbatim, so a forged
+ * `mmr: 9999` (or `region: 'EU-Central'`) in the post is simply ignored.
  */
 export function mergeClientProfilePost(
   current: PlayerProfile,
   incoming: Partial<PlayerProfile>
 ): PlayerProfile {
-  const region =
-    typeof incoming.region === 'string' && incoming.region.length > 0
-      ? incoming.region.slice(0, 40)
-      : current.region;
   return {
     ...current,
-    region,
+    region: SERVER_REGION,
     loadout: sanitizeLoadout(current.loadout, incoming.loadout),
   };
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ARENA_HEIGHT, ARENA_WIDTH } from '../game/maps';
+import { SERVER_REGION } from '../game/profile';
 import { createMatchState } from '../game/physics';
 import { renderMatchCanvas } from '../game/renderer';
 import {
@@ -87,7 +88,7 @@ export const MapEditor: React.FC<MapEditorProps> = ({
         ranked: false,
         stocks: 3,
         timeLimitSec: 120,
-        region: 'NA-West',
+        region: SERVER_REGION,
       },
       []
     );

@@ -30,6 +30,7 @@ import {
 } from './game/physics';
 import { EMPTY_INPUT, InputQueue, shapeAnalog } from './game/input';
 import { NetClient, type NetStats } from './game/netclient';
+import { SERVER_REGION } from './game/profile';
 import type { NetSnapshot } from './game/netmatch';
 import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
 import {
@@ -52,7 +53,7 @@ type ShellState = 'title' | 'playing' | 'paused' | 'gameover';
 const DEFAULT_PROFILE: PlayerProfile = {
   id: 'usr-pilot',
   handle: 'Pilot',
-  region: 'NA-West',
+  region: SERVER_REGION,
   mmr: 1200,
   tier: 'Gold',
   season: 'Season 1',
