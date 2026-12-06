@@ -1,14 +1,12 @@
 # Queue Status Line + Start-with-Bots Escape Hatch (2026-12-05)
 
-**Status: BUILT + TESTED LOCALLY, DEPLOY PENDING.** Feature commit
-`669863c` on local `main` (on top of `a06d721`). The push and the Pi
-deploy could not run from the producing session: this VM holds no
-GitHub credential for `DTRHnet/knob.io` (HTTPS push asks for a
-username; the VM's SSH key is not a GitHub key), SSH to the Pi is
-`Permission denied (publickey)` for the VM key, and the Pi bridge
-(v2.1.0) answers `bad token` — its named token is Kev-supplied per
-session and none was in this session. Deploy + live smoke remain
-owed; the exact remaining steps are at the bottom.
+**Status: SHIPPED LIVE 2026-12-06 ~10:08 EST.** Rebased onto
+`c9580ae` (spectator chat, shipped 2026-12-05) as `04cdeb7` +
+`f668334`, pushed `c9580ae..f668334`, deployed to the Pi and smoke
+tested live (deploy record below). The original build session could
+not push/deploy (no GitHub credential, no Pi route); the 2026-12-06
+helper-board proceed on the knob.io task resumed it via the
+bridge helpers.
 
 ## What was built
 
@@ -99,3 +97,44 @@ end the wait in a played match.
 - The bot-start threshold reuses the casual solo wait (20 s) for
   both pools. Casual waiters are auto-formed solo at 20 s anyway, so
   in practice the button is the ranked pool's hatch.
+
+## Deploy record (Pi, 2026-12-06 ~10:08 EST)
+
+- Rebase: the two commits replayed cleanly onto `c9580ae` (no
+  conflicts). Re-verified on three machines: 78/78 tests (was 77/77
+  at build time — the spectator-chat test landed in between),
+  `tsc --noEmit` clean, `vite build` green, bundle
+  `index-CI_Xg5hm.js` byte-identical across the producing VM, imac2,
+  and the Pi clone.
+- Push: `c9580ae..f668334 main -> main` from imac2 (gh auth).
+- Pi deploy (load 0.58–2.20): backups in `/var/www/knob/` with
+  suffix `.bak-20261206-queue-status` — `dist/`, `src/`,
+  `server.ts`, `.knob_store.json` (md5 `9ea84ced…`, unchanged after
+  the deploy), `.knob_ranking.sqlite` (after a
+  `wal_checkpoint(TRUNCATE)`). Pi clone pulled to `f668334`;
+  `src/`, `server.ts`, `dist/` rsynced to `/var/www/knob`
+  (chown `knob:knob`); `knob.service` restarted, health OK,
+  `/api/leaderboard` shape unchanged, local `:3007` serving the new
+  bundle.
+
+## Live smoke (production, 2026-12-06 ~10:08 EST)
+
+Scripted WS client from imac2 against `wss://knob.dtrh.net/ws`
+(handle `SmokeQueueA`), plus a public-site check:
+
+- `GET https://knob.dtrh.net` 200, serving `index-CI_Xg5hm.js`.
+- `queue:join` (ranked) → `queue:waiting` position 1, poolSize 1,
+  ranked true.
+- `queue:startBots` → `queue:matched`, room `KNOB-5930`, with the
+  system chat line "Solo start — bots fill the other seats. This
+  match is not rated."
+- `match:begin` received; snapshots show 4 players (1 human + 3
+  bot-backfilled seats). **SMOKE PASS.**
+
+Observed, not changed: the matched room object still carries
+`ranked: true` (it is the pool flag — the room was formed from the
+ranked pool). The not-rated outcome is enforced server-side
+(`finishRoomMatch` requires >= 2 humans) and stated in the room's
+system chat line; the integration test asserts the same. If the
+room flag ever drives a ranked display, it should be split from the
+pool flag then.
