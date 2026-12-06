@@ -13,6 +13,7 @@ import {
 } from './components/StudioAndProfileModal';
 import { TitleScreen } from './components/TitleScreen';
 import { computeAiInput } from './game/ai';
+import { BotBrain, drawBotCast, makePersonality } from './game/bots';
 import { soundEngine } from './game/audio';
 import {
   ARENA_HEIGHT,
@@ -76,50 +77,29 @@ const DEFAULT_PROFILE: PlayerProfile = {
   mapStats: {},
 };
 
-const BOT_SEEDS: Omit<PlayerSeed, 'isHuman'>[] = [
-  {
-    id: 'bot-brawler',
-    name: 'Anvil',
-    aiPolicy: 'brawler',
-    team: 2,
-    loadout: {
-      color: '#06B6D4',
-      skin: 'target',
-      trail: 'sparks',
-      impactFx: 'shatter',
-      deathFx: 'implode',
-      emote: 'TOO HEAVY',
-    },
-  },
-  {
-    id: 'bot-acrobat',
-    name: 'Zephyr',
-    aiPolicy: 'acrobat',
-    team: 1,
-    loadout: {
-      color: '#EC4899',
-      skin: 'crescent',
-      trail: 'frost',
-      impactFx: 'starburst',
-      deathFx: 'confetti',
-      emote: 'NICE TRY',
-    },
-  },
-  {
-    id: 'bot-tactician',
-    name: 'Prism',
-    aiPolicy: 'tactician',
-    team: 2,
-    loadout: {
-      color: '#10B981',
-      skin: 'prism',
-      trail: 'plasma',
-      impactFx: 'shockwave',
-      deathFx: 'pixel',
-      emote: 'CLUTCH!',
-    },
-  },
-];
+/**
+ * Draw a fresh local bot cast (bots.ts): fun distinct names, distinct
+ * archetypes, randomized skill — plus the brains that play them.
+ */
+function buildBotCast(
+  count: number,
+  takenNames: string[]
+): { seeds: Omit<PlayerSeed, 'isHuman'>[]; brains: Map<string, BotBrain> } {
+  const cast = drawBotCast((Math.random() * 0xffffffff) >>> 0, count, takenNames);
+  const brains = new Map<string, BotBrain>();
+  const seeds = cast.map((pers, i) => {
+    const id = `bot-${pers.archetype}`;
+    brains.set(id, new BotBrain(pers));
+    return {
+      id,
+      name: pers.name,
+      aiPolicy: pers.policy,
+      team: (i % 2 === 0 ? 2 : 1) as 0 | 1 | 2,
+      loadout: pers.loadout,
+    };
+  });
+  return { seeds, brains };
+}
 
 export default function App() {
   const [shellState, setShellState] = useState<ShellState>('title');
@@ -205,6 +185,7 @@ export default function App() {
   // Simulation refs decoupled from React 60Hz loop
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const matchRef = useRef<MatchState | null>(null);
+  const botBrainsRef = useRef<Map<string, BotBrain>>(new Map());
   const shellRef = useRef<ShellState>('title');
   const keysRef = useRef<Set<string>>(new Set());
   const touchInputRef = useRef<PlayerInput>({
@@ -355,6 +336,22 @@ export default function App() {
       inputQueueRef.current.reset();
       simStepRef.current = 0;
       droppedSimSecondsRef.current = 0;
+      const { seeds: botSeeds, brains } = buildBotCast(3, [
+        profileRef.current.handle,
+      ]);
+      brains.set(
+        'show-1',
+        new BotBrain(
+          makePersonality(
+            profileRef.current.handle,
+            'rusher',
+            0.55,
+            profileRef.current.loadout,
+            (Math.random() * 0xffffffff) >>> 0
+          )
+        )
+      );
+      botBrainsRef.current = brains;
       const bots: PlayerSeed[] = [
         {
           id: 'show-1',
@@ -364,7 +361,7 @@ export default function App() {
           team: 1,
           loadout: profileRef.current.loadout,
         },
-        ...BOT_SEEDS.map((b) => ({ ...b, isHuman: false })),
+        ...botSeeds.map((b) => ({ ...b, isHuman: false })),
       ];
       matchRef.current = createMatchState(
         mapToUse,
@@ -417,9 +414,13 @@ export default function App() {
         loadout: profileRef.current.loadout,
       };
 
+      const { seeds: botSeeds, brains } = buildBotCast(3, [
+        profileRef.current.handle,
+      ]);
+      botBrainsRef.current = brains;
       const seeds: PlayerSeed[] = [
         humanSeed,
-        ...BOT_SEEDS.map((b) => ({
+        ...botSeeds.map((b) => ({
           ...b,
           isHuman: false,
           team: (modeUse === 'ctf' ? b.team : 0) as 0 | 1 | 2,
@@ -806,8 +807,13 @@ export default function App() {
                   : null;
               const inputs: Record<string, PlayerInput> = {};
               for (const p of st.players) {
+                const brain = botBrainsRef.current.get(p.id);
                 inputs[p.id] =
-                  p.isHuman && humanInput ? humanInput : computeAiInput(st, p);
+                  p.isHuman && humanInput
+                    ? humanInput
+                    : brain
+                      ? brain.think(st, p, FIXED_PHYSICS_DT * 1000)
+                      : computeAiInput(st, p);
               }
               return inputs;
             },

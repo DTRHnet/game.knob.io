@@ -8,7 +8,14 @@
  * This class is transport-free on purpose: server.ts owns the timers and
  * the WebSockets, and tests can drive advance() directly.
  */
-import { computeAiInput } from './ai';
+import {
+  BOT_ARCHETYPES,
+  BotBrain,
+  drawBotCast,
+  hashSeed,
+  makePersonality,
+  type BotPersonality,
+} from './bots';
 import { EMPTY_INPUT } from './input';
 import {
   buildSnapshot,
@@ -18,6 +25,7 @@ import {
 } from './netmatch';
 import {
   createMatchState,
+  FIXED_PHYSICS_DT,
   stepMatchFixed,
   type PlayerSeed,
   type StepEvents,
@@ -29,6 +37,7 @@ import type {
   MatchConfig,
   MatchState,
   PlayerInput,
+  PlayerState,
 } from './types';
 
 /** How long a disconnected human's last input is held before the AI
@@ -44,51 +53,10 @@ const DEFAULT_LOADOUT: CosmeticLoadout = {
   emote: 'BONK!',
 };
 
-/** Bot backfill, mirroring the local game's BOT_SEEDS in App.tsx. */
-const BOT_SEEDS: Array<Omit<PlayerSeed, 'isHuman'>> = [
-  {
-    id: 'bot-brawler',
-    name: 'Anvil',
-    aiPolicy: 'brawler',
-    team: 2,
-    loadout: {
-      color: '#06B6D4',
-      skin: 'target',
-      trail: 'sparks',
-      impactFx: 'shatter',
-      deathFx: 'implode',
-      emote: 'TOO HEAVY',
-    },
-  },
-  {
-    id: 'bot-acrobat',
-    name: 'Zephyr',
-    aiPolicy: 'acrobat',
-    team: 1,
-    loadout: {
-      color: '#EC4899',
-      skin: 'crescent',
-      trail: 'frost',
-      impactFx: 'starburst',
-      deathFx: 'confetti',
-      emote: 'NICE TRY',
-    },
-  },
-  {
-    id: 'bot-tactician',
-    name: 'Prism',
-    aiPolicy: 'tactician',
-    team: 2,
-    loadout: {
-      color: '#10B981',
-      skin: 'prism',
-      trail: 'ribbon',
-      impactFx: 'shockwave',
-      deathFx: 'pixel',
-      emote: 'CHECKMATE',
-    },
-  },
-];
+/** Entropy for a match's bot cast when no seed is pinned (tests pin one). */
+function defaultBotSeed(code: string): number {
+  return (hashSeed(code) ^ Date.now()) >>> 0;
+}
 
 export interface RoomSeat {
   /** Id of the player inside the MatchState (stable for the match). */
@@ -113,6 +81,10 @@ export interface HumanMatchResult {
 export interface RoomMatchOptions {
   /** Test hook: override stocks/time limit without a special room. */
   configOverrides?: Partial<MatchConfig>;
+  /** Test hook: pin the bot cast draw (names / archetypes / skills). */
+  botSeed?: number;
+  /** Called once with the drawn bot cast, when bots backfill seats. */
+  onBotCast?: (cast: BotPersonality[]) => void;
 }
 
 export class RoomMatch {
@@ -122,6 +94,10 @@ export class RoomMatch {
   readonly seeds: PlayerSeed[];
   readonly state: MatchState;
   readonly seats: RoomSeat[] = [];
+  /** Bot personalities drawn for this match (empty in a full human room). */
+  readonly botCast: BotPersonality[] = [];
+  private readonly brains = new Map<string, BotBrain>();
+  private botSeedBase = 0;
 
   private accumulator = { current: 0 };
   private stepCounter = { current: 0 };
@@ -174,15 +150,33 @@ export class RoomMatch {
         loadout: { ...DEFAULT_LOADOUT, color: p.color },
       });
     }
-    // Backfill to a full 4-knob match, like local play (human + 3 bots).
+    // Backfill to a full 4-knob match, like local play. Each match
+    // draws a fresh bot cast (bots.ts): distinct fun names, distinct
+    // archetypes, a stratified skill spread — no two matches field
+    // the same bots.
     const botsNeeded = Math.max(0, 4 - seeds.length);
-    for (let i = 0; i < botsNeeded; i++) {
-      const bot = BOT_SEEDS[i % BOT_SEEDS.length];
-      seeds.push({
-        ...bot,
-        isHuman: false,
-        team: (mode === 'ctf' ? bot.team : 0) as 0 | 1 | 2,
+    const botSeed = options.botSeed ?? defaultBotSeed(room.code);
+    this.botSeedBase = botSeed;
+    if (botsNeeded > 0) {
+      const cast = drawBotCast(
+        botSeed,
+        botsNeeded,
+        room.players.map((p) => p.name)
+      );
+      this.botCast = cast;
+      cast.forEach((pers, i) => {
+        const id = `bot-${pers.archetype}`;
+        seeds.push({
+          id,
+          name: pers.name,
+          isHuman: false,
+          aiPolicy: pers.policy,
+          team: (mode === 'ctf' ? (i % 2 === 0 ? 2 : 1) : 0) as 0 | 1 | 2,
+          loadout: pers.loadout,
+        });
+        this.brains.set(id, new BotBrain(pers));
       });
+      options.onBotCast?.(cast);
     }
     this.seeds = seeds;
     this.state = createMatchState(map, this.config, seeds);
@@ -234,18 +228,40 @@ export class RoomMatch {
     return seat;
   }
 
+  /**
+   * AI input for one player: backfill bots play their drawn
+   * personality; a disconnected human's seat is taken over by a
+   * deterministic mid-skill personality under the player's own name.
+   */
+  private aiInput(player: PlayerState): PlayerInput {
+    let brain = this.brains.get(player.id);
+    if (!brain) {
+      const h = hashSeed(player.id);
+      const pers = makePersonality(
+        player.name,
+        BOT_ARCHETYPES[h % BOT_ARCHETYPES.length],
+        0.35 + (hashSeed(`${player.id}:skill`) % 36) / 100,
+        player.loadout,
+        (this.botSeedBase ^ h) >>> 0
+      );
+      brain = new BotBrain(pers);
+      this.brains.set(player.id, brain);
+    }
+    return brain.think(this.state, player, FIXED_PHYSICS_DT * 1000);
+  }
+
   private inputsForStep(now: number): Record<string, PlayerInput> {
     const inputs: Record<string, PlayerInput> = {};
     for (const player of this.state.players) {
       const seat = this.seats.find((s) => s.stateId === player.id);
       if (!seat) {
-        inputs[player.id] = computeAiInput(this.state, player);
+        inputs[player.id] = this.aiInput(player);
       } else if (
         !seat.connected &&
         seat.disconnectedAt !== null &&
         now - seat.disconnectedAt > AI_TAKEOVER_GRACE_MS
       ) {
-        inputs[player.id] = computeAiInput(this.state, player);
+        inputs[player.id] = this.aiInput(player);
       } else {
         inputs[player.id] = seat.lastInput;
       }

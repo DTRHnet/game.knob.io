@@ -305,7 +305,19 @@ function startRoomMatch(room: LobbyRoomSummary): void {
   for (const meta of wsClients.values()) {
     if (meta.roomCode === room.code) connected.add(meta.playerId);
   }
-  const match = new RoomMatch(room, resolveRoomMap(room), connected);
+  const match = new RoomMatch(room, resolveRoomMap(room), connected, {
+    onBotCast: (cast) => {
+      console.log(
+        `[bots] ${room.code} cast: ${cast
+          .map(
+            (c) =>
+              `${c.name} (${c.archetype}, skill ${c.skill.toFixed(2)}, ` +
+              `reaction ${Math.round(c.reactionMs)}ms, decisions ${Math.round(c.decisionMs)}ms)`
+          )
+          .join(' · ')}`
+      );
+    },
+  });
   const live: LiveMatch = {
     match,
     simTimer: null,
