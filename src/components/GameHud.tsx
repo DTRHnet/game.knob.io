@@ -31,6 +31,9 @@ interface GameHudProps {
   muted: boolean;
   spectatorMode: boolean;
   touchControlsEnabled: boolean;
+  /** The show/hide toggle is itself a mobile-only affordance: on a
+   *  desktop there are no touch controls to toggle. */
+  showTouchToggle?: boolean;
   onToggleMute: () => void;
   onTogglePause: () => void;
   onRestart: () => void;
@@ -71,6 +74,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   muted,
   spectatorMode,
   touchControlsEnabled,
+  showTouchToggle,
   onToggleMute,
   onTogglePause,
   onRestart,
@@ -153,23 +157,25 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Top-Right Compact Utility Icon Buttons */}
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={touchControlsEnabled ? 'Hide Touch Joysticks' : 'Show Touch Joysticks'}
-            title="Toggle Touch Controls"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleTouchControls();
-            }}
-            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg border border-white/15 text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
-            style={{ background: 'rgba(14, 18, 27, 0.86)' }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="2" y="6" width="20" height="12" rx="3" />
-              <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" strokeLinecap="round" />
-            </svg>
-          </button>
+          {showTouchToggle && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={touchControlsEnabled ? 'Hide Touch Joysticks' : 'Show Touch Joysticks'}
+              title="Toggle Touch Controls"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleTouchControls();
+              }}
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg border border-white/15 text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
+              style={{ background: 'rgba(14, 18, 27, 0.86)' }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="2" y="6" width="20" height="12" rx="3" />
+                <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
 
           {netActive && onToggleNetDebug && (
             <button

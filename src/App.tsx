@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud, HudSnapshot } from './components/GameHud';
+import { useMobileControls } from './components/useMobileControls';
 import { LobbyModal } from './components/LobbyModal';
 import {
   MatchResultSummary,
@@ -162,9 +163,13 @@ export default function App() {
     queueJoinedAt !== null
       ? Math.max(0, Math.floor((queueNow - queueJoinedAt) / 1000))
       : 0;
-  const [touchControlsEnabled, setTouchControlsEnabled] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false
-  );
+  // Mobile (touch) controls exist only on mobile-class clients; the
+  // rule lives in game/mobiledetect. The HUD toggle is a per-user
+  // preference layered on top: it can hide the sticks on a phone, but
+  // it can never conjure them on a desktop.
+  const isMobileClient = useMobileControls();
+  const [touchControlsWanted, setTouchControlsWanted] = useState(true);
+  const touchControlsEnabled = isMobileClient && touchControlsWanted;
 
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -228,6 +233,24 @@ export default function App() {
   const simStepRef = useRef<number>(0);
   const droppedSimSecondsRef = useRef<number>(0);
   const touchMoveXRef = useRef<number>(0);
+
+  // When the controls go away (non-mobile client, or the user toggles
+  // them off on a phone), drop any touch state they may have latched
+  // so a hidden stick can never steer the match.
+  useEffect(() => {
+    if (touchControlsEnabled) return;
+    touchInputRef.current = {
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+      heavy: false,
+      emote: false,
+      spinLeft: false,
+      spinRight: false,
+    };
+    touchMoveXRef.current = 0;
+  }, [touchControlsEnabled]);
   const wsRef = useRef<WebSocket | null>(null);
   // Server-authoritative online match state (plan §5). When netClientRef
   // is set, the frame loop renders a server match: inputs go out over
@@ -1276,6 +1299,7 @@ export default function App() {
             wsRef.current?.send(JSON.stringify({ type: 'lobby:chat', text }))
           }
           touchControlsEnabled={touchControlsEnabled}
+          showTouchToggle={isMobileClient}
           onToggleMute={() =>
             setMuted((prev) => {
               soundEngine.muted = !prev;
@@ -1285,7 +1309,7 @@ export default function App() {
           onTogglePause={() => setShellState('paused')}
           onRestart={() => startPlayMatch()}
           onToggleSpectatorCam={() => setSpectatorMode((s) => !s)}
-          onToggleTouchControls={() => setTouchControlsEnabled((t) => !t)}
+          onToggleTouchControls={() => setTouchControlsWanted((t) => !t)}
           netActive={netActive}
           showNetDebug={showNetDebug}
           onToggleNetDebug={() => {
