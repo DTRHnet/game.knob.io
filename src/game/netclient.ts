@@ -28,6 +28,25 @@ import type { MatchState, PlayerInput } from './types';
  *  instead of replaying (tab was suspended, connection stalled, …). */
 const MAX_REPLAY_STEPS = 36; // 300 ms at 120 Hz
 
+/** Reconciliation corrections bigger than this are clamped to a visual
+ *  offset instead of a teleport (see update()). */
+const MAX_CORRECTION_PX = 160;
+
+/** Net-play debug stats (plan §4.7): what the in-match overlay shows so
+ *  "feels laggy" becomes a number. rttMs is null until the first pong
+ *  comes back; corrections are the rebase offset in px. */
+export interface NetStats {
+  serverTick: number;
+  clientTick: number;
+  /** How many ticks the local prediction is ahead of the last snapshot. */
+  tickLag: number;
+  rttMs: number | null;
+  lastCorrectionPx: number;
+  maxCorrectionPx: number;
+  /** Measured gap between the last two snapshots, ms. */
+  snapIntervalMs: number;
+}
+
 interface PlayerPose {
   x: number;
   y: number;
@@ -46,6 +65,9 @@ export class NetClient {
   private serverEvents: StepEvents = emptyStepEvents();
 
   private selfOffset = { x: 0, y: 0 };
+  private lastCorrectionPx = 0;
+  private maxCorrectionPx = 0;
+  private rttMs: number | null = null;
   private prevSnapPoses: Map<string, PlayerPose> | null = null;
   private lastSnapPoses: Map<string, PlayerPose> | null = null;
   private lastSnapAtMs = 0;
@@ -67,6 +89,27 @@ export class NetClient {
 
   get clientTick(): number {
     return this.stepCounter.current;
+  }
+
+  /** Record a pong for the ping sent at sentAtMs (performance.now()
+   *  clock). Garbage or absurd values are ignored, never stored. */
+  recordPong(sentAtMs: number, nowMs: number): void {
+    if (!Number.isFinite(sentAtMs) || !Number.isFinite(nowMs)) return;
+    const rtt = nowMs - sentAtMs;
+    if (rtt < 0 || rtt > 10000) return;
+    this.rttMs = rtt;
+  }
+
+  getNetStats(): NetStats {
+    return {
+      serverTick: this.baseTick,
+      clientTick: this.stepCounter.current,
+      tickLag: this.stepCounter.current - this.baseTick,
+      rttMs: this.rttMs,
+      lastCorrectionPx: this.lastCorrectionPx,
+      maxCorrectionPx: this.maxCorrectionPx,
+      snapIntervalMs: this.snapIntervalMs,
+    };
   }
 
   pushSnapshot(snap: NetSnapshot, nowMs: number): void {
@@ -169,12 +212,18 @@ export class NetClient {
         let dx = preX - self.x;
         let dy = preY - self.y;
         const mag = Math.hypot(dx, dy);
-        const MAX_CORRECTION = 160;
-        if (mag > MAX_CORRECTION) {
-          dx *= MAX_CORRECTION / mag;
-          dy *= MAX_CORRECTION / mag;
+        if (mag > MAX_CORRECTION_PX) {
+          dx *= MAX_CORRECTION_PX / mag;
+          dy *= MAX_CORRECTION_PX / mag;
         }
         this.selfOffset = { x: dx, y: dy };
+        // Plan §4.7: remember the (clamped) correction size so the
+        // debug overlay can show how far prediction drifted this rebase.
+        this.lastCorrectionPx = Math.hypot(dx, dy);
+        this.maxCorrectionPx = Math.max(
+          this.maxCorrectionPx,
+          this.lastCorrectionPx
+        );
       }
     }
 

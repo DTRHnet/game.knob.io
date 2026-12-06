@@ -36,6 +36,10 @@ interface GameHudProps {
   onRestart: () => void;
   onToggleSpectatorCam: () => void;
   onToggleTouchControls: () => void;
+  /** Net-play debug (plan \u00a74.7): shown only in an online match. */
+  netActive?: boolean;
+  showNetDebug?: boolean;
+  onToggleNetDebug?: () => void;
   onTouchInput: (
     key: 'left' | 'right' | 'up' | 'down' | 'heavy' | 'emote' | 'spinLeft' | 'spinRight',
     pressed: boolean
@@ -72,6 +76,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   onRestart,
   onToggleSpectatorCam,
   onToggleTouchControls,
+  netActive,
+  showNetDebug,
+  onToggleNetDebug,
   onTouchInput,
   onTouchAnalog,
   chatMessages,
@@ -163,6 +170,27 @@ export const GameHud: React.FC<GameHudProps> = ({
               <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" strokeLinecap="round" />
             </svg>
           </button>
+
+          {netActive && onToggleNetDebug && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={showNetDebug ? 'Hide Net Debug' : 'Show Net Debug'}
+              title="Net debug: tick / RTT / correction (plan \u00a74.7)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleNetDebug();
+              }}
+              className={`px-2.5 h-8 sm:h-9 flex items-center justify-center rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                showNetDebug
+                  ? 'border-amber-400/50 text-amber-200 bg-amber-500/20'
+                  : 'border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+              style={{ background: 'rgba(14, 18, 27, 0.88)' }}
+            >
+              NET
+            </button>
+          )}
 
           {(!hud.humanAlive || spectatorMode) && (
             <button

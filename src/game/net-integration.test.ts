@@ -163,6 +163,13 @@ test(
       bob.send({ type: 'lobby:join', code: room.code, name: 'Bob', color: '#06B6D4' });
       await bob.waitFor((m) => m.type === 'lobby:state');
 
+      // Plan \u00a74.7: the server echoes net:ping with the same timestamp.
+      alice.send({ type: 'net:ping', t: 424242 });
+      const pong = await alice.waitFor(
+        (m) => m.type === 'net:pong' && m.t === 424242
+      );
+      assert.equal(pong.type, 'net:pong');
+
       alice.send({ type: 'lobby:start' });
       const beginA = await alice.waitFor((m) => m.type === 'match:begin');
       const beginB = await bob.waitFor((m) => m.type === 'match:begin');

@@ -910,6 +910,13 @@ async function startServer() {
         meta.lastMsgTime = now;
       }
 
+      // Plan §4.7: net-debug ping. Echo the client's timestamp straight
+      // back so it can measure RTT; needs no room and is never throttled.
+      if (msg.type === 'net:ping') {
+        ws.send(JSON.stringify({ type: 'net:pong', t: msg.t }));
+        return;
+      }
+
       if (msg.type === 'lobby:join') {
         const code = String(msg.code || '').toUpperCase();
         const name = String(msg.name || 'Pilot').slice(0, 20);

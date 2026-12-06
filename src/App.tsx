@@ -29,7 +29,7 @@ import {
   type StepEvents,
 } from './game/physics';
 import { EMPTY_INPUT, InputQueue, shapeAnalog } from './game/input';
-import { NetClient } from './game/netclient';
+import { NetClient, type NetStats } from './game/netclient';
 import type { NetSnapshot } from './game/netmatch';
 import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
 import {
@@ -174,6 +174,14 @@ export default function App() {
   const [latestReplayId, setLatestReplayId] = useState<string | null>(null);
   const [matchResult, setMatchResult] = useState<MatchResultSummary | null>(null);
 
+  // Net-play debug overlay (plan \u00a74.7): stats refreshed by the frame
+  // loop at HUD cadence. The ref mirror lets the loop read the toggle
+  // without a stale closure; netActive tracks the online match lifecycle.
+  const [netStats, setNetStats] = useState<NetStats | null>(null);
+  const [showNetDebug, setShowNetDebug] = useState(false);
+  const showNetDebugRef = useRef(false);
+  const [netActive, setNetActive] = useState(false);
+
   const [hud, setHud] = useState<HudSnapshot>({
     timeRemaining: 120,
     mode: 'classic',
@@ -227,6 +235,7 @@ export default function App() {
   const netSelfIdRef = useRef<string | null>(null);
   const netInputSeqRef = useRef<number>(0);
   const netSendAccumRef = useRef<number>(0);
+  const netPingAccumRef = useRef<number>(0);
   const netOverHandledRef = useRef<boolean>(false);
   /** True while this client is spectating a server match (plan §7-P3):
    *  it holds no seat, sends no inputs, and its NetClient self id
@@ -315,6 +324,7 @@ export default function App() {
     (mapToUse: ArenaMap) => {
       netSpectatingRef.current = false;
       netClientRef.current = null;
+      setNetActive(false);
       netSelfIdRef.current = null;
       physicsAccumRef.current = 0;
       inputQueueRef.current.reset();
@@ -355,6 +365,7 @@ export default function App() {
       const modeUse = overrideMode ?? selectedMode;
       const advUse = overrideAdv ?? advancedPhysics;
       netClientRef.current = null;
+      setNetActive(false);
       netSelfIdRef.current = null;
 
       keysRef.current.clear();
@@ -443,9 +454,11 @@ export default function App() {
       droppedSimSecondsRef.current = 0;
       touchMoveXRef.current = 0;
       netClientRef.current = new NetClient(begin.selfPlayerId);
+      setNetActive(true);
       netSelfIdRef.current = begin.selfPlayerId;
       netInputSeqRef.current = 0;
       netSendAccumRef.current = 0;
+      netPingAccumRef.current = 0;
       netOverHandledRef.current = false;
       netSpectatingRef.current = spectating;
       matchRef.current = st;
@@ -733,6 +746,15 @@ export default function App() {
               })
             );
           }
+          // Plan \u00a74.7: RTT probe every 2 s while online; the server
+          // echoes net:pong with the same timestamp.
+          netPingAccumRef.current += dt;
+          if (netPingAccumRef.current >= 2) {
+            netPingAccumRef.current = 0;
+            wsRef.current?.send(
+              JSON.stringify({ type: 'net:ping', t: performance.now() })
+            );
+          }
           events = netClient.update(st, dt, ownInput, now);
           // Authoritative events (KOs…) ride the snapshots; fold them in
           // so the shared sound/HUD block below treats them as fact.
@@ -845,6 +867,11 @@ export default function App() {
                 );
               return changed ? nextSnap : prev;
             });
+            // Plan \u00a74.7: refresh the net-debug stats at HUD cadence
+            // while the overlay is on; null when offline so it clears.
+            if (showNetDebugRef.current) {
+              setNetStats(netClient ? netClient.getNetStats() : null);
+            }
           }
 
           if (st.finished && !netClient) {
@@ -1035,6 +1062,9 @@ export default function App() {
           msg.snapshot as NetSnapshot,
           performance.now()
         );
+      } else if (msg.type === 'net:pong' && typeof msg.t === 'number') {
+        // Plan \u00a74.7: pong carries the ping's timestamp back.
+        netClientRef.current?.recordPong(msg.t, performance.now());
       } else if (msg.type === 'match:over') {
         finalizeNetMatch(
           msg as unknown as Parameters<typeof finalizeNetMatch>[0]
@@ -1246,6 +1276,13 @@ export default function App() {
           onRestart={() => startPlayMatch()}
           onToggleSpectatorCam={() => setSpectatorMode((s) => !s)}
           onToggleTouchControls={() => setTouchControlsEnabled((t) => !t)}
+          netActive={netActive}
+          showNetDebug={showNetDebug}
+          onToggleNetDebug={() => {
+            showNetDebugRef.current = !showNetDebugRef.current;
+            setShowNetDebug(showNetDebugRef.current);
+            if (!showNetDebugRef.current) setNetStats(null);
+          }}
           onTouchInput={(key, pressed) => {
             touchInputRef.current[key] = pressed;
             latchInputSnapshot();
@@ -1255,6 +1292,29 @@ export default function App() {
             latchInputSnapshot();
           }}
         />
+      )}
+
+      {shellState === 'playing' && showNetDebug && netStats && (
+        <div
+          className="fixed left-3 bottom-3 z-10 pointer-events-none rounded-lg border border-white/10 px-3 py-2 font-mono text-[11px] leading-5 text-slate-200"
+          style={{ background: 'rgba(14, 18, 27, 0.88)' }}
+        >
+          <div>
+            tick srv {netStats.serverTick} &middot; cli{' '}
+            {netStats.clientTick} &middot; lag {netStats.tickLag}
+          </div>
+          <div>
+            rtt{' '}
+            {netStats.rttMs === null
+              ? '—'
+              : `${Math.round(netStats.rttMs)} ms`}{' '}
+            &middot; snap every {Math.round(netStats.snapIntervalMs)} ms
+          </div>
+          <div>
+            correction last {Math.round(netStats.lastCorrectionPx)} px
+            &middot; max {Math.round(netStats.maxCorrectionPx)} px
+          </div>
+        </div>
       )}
 
       {shellState === 'paused' && !lobbyOpen && !studioOpen && (
