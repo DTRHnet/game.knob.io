@@ -54,6 +54,7 @@ test('stats start empty: no tick, no RTT, no correction', () => {
   assert.equal(stats.serverTick, 0);
   assert.equal(stats.clientTick, 0);
   assert.equal(stats.tickLag, 0);
+  assert.equal(stats.tickLagMs, 0);
   assert.equal(stats.rttMs, null);
   assert.equal(stats.lastCorrectionPx, 0);
   assert.equal(stats.maxCorrectionPx, 0);
@@ -131,4 +132,44 @@ test('tick lag is the client prediction ahead of the last snapshot', () => {
   assert.equal(stats.serverTick, 120);
   assert.equal(stats.clientTick, 151);
   assert.equal(stats.tickLag, 31);
+});
+
+test('tickLagMs expresses the tick gap in ms at 120 Hz', () => {
+  const { state, client } = makeClient();
+  client.pushSnapshot(buildSnapshot(state, 120, emptyStepEvents(), {}), 1000);
+  client.update(state, 0.016, NEUTRAL, 1000);
+  const stats = client.getNetStats();
+  assert.ok(stats.tickLag > 0);
+  // 1 tick = 1000/120 ms; the ms figure is the tick gap converted, not
+  // a second measurement.
+  assert.ok(
+    Math.abs(stats.tickLagMs - (stats.tickLag * 1000) / 120) < 1e-9
+  );
+  assert.equal(Math.round(stats.tickLagMs), 8);
+});
+
+test('finished snapshot freezes the client tick at match end', () => {
+  const { state, client } = makeClient();
+  client.pushSnapshot(buildSnapshot(state, 120, emptyStepEvents(), {}), 1000);
+  client.update(state, 0.016, NEUTRAL, 1000);
+  // Prediction ran ahead of the last snapshot during play.
+  assert.ok(client.getNetStats().clientTick > 120);
+  // The server's final snapshot: match over at tick 124.
+  state.finished = true;
+  client.pushSnapshot(buildSnapshot(state, 124, emptyStepEvents(), {}), 1033);
+  client.update(state, 0.5, NEUTRAL, 1033);
+  const atEnd = client.getNetStats();
+  assert.equal(atEnd.serverTick, 124);
+  assert.equal(atEnd.clientTick, 124);
+  assert.equal(atEnd.tickLag, 0);
+  assert.equal(atEnd.tickLagMs, 0);
+  // Later frames must not advance the frozen tick: before this fix the
+  // counter kept running at 120 Hz on the finished sim and tickLag ran
+  // away (smoke: 4 -> 1729) while the server tick stood still.
+  client.update(state, 0.5, NEUTRAL, 1533);
+  client.update(state, 0.5, NEUTRAL, 2033);
+  const frozen = client.getNetStats();
+  assert.equal(frozen.clientTick, 124);
+  assert.equal(frozen.tickLag, 0);
+  assert.equal(frozen.tickLagMs, 0);
 });

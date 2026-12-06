@@ -40,6 +40,10 @@ export interface NetStats {
   clientTick: number;
   /** How many ticks the local prediction is ahead of the last snapshot. */
   tickLag: number;
+  /** The same gap in ms at the 120 Hz fixed step (tickLag * 1000 / 120).
+   *  Ticks are a counter difference across two clocks, so the raw count
+   *  misleads (it ran away after match end); ms is what a human reads. */
+  tickLagMs: number;
   rttMs: number | null;
   lastCorrectionPx: number;
   maxCorrectionPx: number;
@@ -105,6 +109,8 @@ export class NetClient {
       serverTick: this.baseTick,
       clientTick: this.stepCounter.current,
       tickLag: this.stepCounter.current - this.baseTick,
+      tickLagMs:
+        (this.stepCounter.current - this.baseTick) * FIXED_PHYSICS_DT * 1000,
       rttMs: this.rttMs,
       lastCorrectionPx: this.lastCorrectionPx,
       maxCorrectionPx: this.maxCorrectionPx,
@@ -226,6 +232,14 @@ export class NetClient {
         );
       }
     }
+
+    // Finished: the server tick is frozen at the final snapshot, so the
+    // prediction stops here too. Stepping a finished state simulates
+    // nothing (stepMatch early-returns) but still advances our step
+    // counter, which inflated tickLag after match end. Freezing keeps
+    // the end-of-match figures honest; the render loop stops calling
+    // update() once the shell flips to gameover anyway.
+    if (state.finished) return emptyStepEvents();
 
     // Step forward in real time (the prediction proper).
     const events = stepMatchFixed(state, dt, {}, this.accumulator, {

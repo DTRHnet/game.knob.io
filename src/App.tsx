@@ -326,6 +326,7 @@ export default function App() {
       netSpectatingRef.current = false;
       netClientRef.current = null;
       setNetActive(false);
+      setNetStats(null);
       netSelfIdRef.current = null;
       physicsAccumRef.current = 0;
       inputQueueRef.current.reset();
@@ -368,6 +369,7 @@ export default function App() {
       netClientRef.current = null;
       setNetActive(false);
       netSelfIdRef.current = null;
+      setNetStats(null);
 
       keysRef.current.clear();
       touchInputRef.current = {
@@ -456,6 +458,7 @@ export default function App() {
       touchMoveXRef.current = 0;
       netClientRef.current = new NetClient(begin.selfPlayerId);
       setNetActive(true);
+      setNetStats(null);
       netSelfIdRef.current = begin.selfPlayerId;
       netInputSeqRef.current = 0;
       netSendAccumRef.current = 0;
@@ -541,6 +544,12 @@ export default function App() {
         ranked: st?.config.ranked ?? false,
         hasReplay,
       });
+      // Plan 4.7 follow-up: freeze the debug figures at match end. The
+      // NetClient stopped stepping when the finished snapshot landed, so
+      // these are the true final values for the gameover panel.
+      setNetStats(
+        netClientRef.current ? netClientRef.current.getNetStats() : null
+      );
       setShellState('gameover');
     },
     []
@@ -1295,14 +1304,17 @@ export default function App() {
         />
       )}
 
-      {shellState === 'playing' && showNetDebug && netStats && (
+      {(shellState === 'playing' || shellState === 'gameover') &&
+        showNetDebug &&
+        netStats && (
         <div
           className="fixed left-3 bottom-3 z-10 pointer-events-none rounded-lg border border-white/10 px-3 py-2 font-mono text-[11px] leading-5 text-slate-200"
           style={{ background: 'rgba(14, 18, 27, 0.88)' }}
         >
           <div>
             tick srv {netStats.serverTick} &middot; cli{' '}
-            {netStats.clientTick} &middot; lag {netStats.tickLag}
+            {netStats.clientTick} &middot; lag{' '}
+            {Math.round(netStats.tickLagMs)} ms
           </div>
           <div>
             rtt{' '}
