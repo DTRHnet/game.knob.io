@@ -23,6 +23,7 @@ import {
 import { RoomMatch } from './src/game/matchroom';
 import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
 import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
+import { QueueRotation } from './src/game/rotation';
 import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
 import { mergeClientProfilePost, SERVER_REGION } from './src/game/profile';
 import { GAME_VERSION } from './src/game/version';
@@ -959,16 +960,27 @@ function finishRoomMatch(code: string): void {
 // the spot and called it a match. Now: players queue over the same
 // WebSocket they will play on; the pure MatchmakingQueue decides when
 // a group forms; the server builds a real room from the group and
-// starts a real match in it. Ranked groups are classic on Glacier
-// Spire and casual groups are arcade on Factory Belts — the same
-// shapes the stub used to fabricate, now with actual opponents. Bots
-// backfill the remaining seats inside RoomMatch, as in P1.
+// starts a real match in it. Ranked groups play classic and casual
+// groups play arcade; the arena is drawn by the queue rotation
+// (Phase Rot): ranked draws across the ranked pool with Glacier
+// Spire weighted as a fresh session's opener, casual draws across
+// the casual pool plus the daily procedural arena as a guest slot,
+// and no player repeats an arena back-to-back where the pool has
+// an alternative. Bots backfill the remaining seats inside
+// RoomMatch, as in P1.
 
 const matchmaking = new MatchmakingQueue();
+const queueRotation = new QueueRotation();
 
 function formQueuedMatch(group: QueueEntry[]): void {
   const ranked = group[0].ranked;
   const anchor = group[0];
+  // Phase Rot: the arena is a rotation draw over the queue's pool,
+  // recorded against every member so nobody repeats back-to-back.
+  const pickedMap = queueRotation.pickForGroup(
+    ranked,
+    group.map((e) => ({ key: e.handle, sessionId: e.sessionId }))
+  );
   let code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
   while (lobbies.has(code)) {
     code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1001,8 +1013,8 @@ function formQueuedMatch(group: QueueEntry[]): void {
     region: anchor.region,
     skillRange: ranked ? 'Skill Matched' : 'Open / Casual',
     mode: ranked ? 'classic' : 'arcade',
-    mapId: ranked ? 'glacier-spire' : 'factory-belts',
-    mapName: ranked ? 'Glacier Spire' : 'Factory Belts',
+    mapId: pickedMap.id,
+    mapName: pickedMap.name,
     advancedPhysics: false,
     ranked,
     playerCount: group.length,

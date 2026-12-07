@@ -220,17 +220,23 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                 {rankedQueue ? (
                   <p>
                     <strong className="text-slate-200">Ranked Ladder:</strong>{' '}
-                    Find Match plays Classic Knockout on Glacier Spire. You
-                    place after 5 rated matches — a match needs at least 2
-                    humans to be rated, so if you are alone, bots fill the
-                    seats and it isn&apos;t rated.
+                    Find Match plays Classic Knockout on the ranked
+                    arenas, rotating match to match — never the same one
+                    twice in a row, and a fresh session leans toward
+                    Glacier Spire first. You place after 5 rated matches
+                    — a match needs at least 2 humans to be rated, so if
+                    you are alone, bots fill the seats and it isn&apos;t
+                    rated.
                   </p>
                 ) : (
                   <p>
                     <strong className="text-slate-200">Quick Play:</strong>{' '}
-                    Find Match plays Arcade on Factory Belts — no rating at
-                    stake. A match forms as soon as one other player is
-                    waiting, or against bots after a short wait.
+                    Find Match plays Arcade on the casual arenas,
+                    rotating match to match — Pendulum Forge, Acid
+                    Caldera and the Daily Challenge arena, never the same
+                    one twice in a row — no rating at stake. A match
+                    forms as soon as one other player is waiting, or
+                    against bots after a short wait.
                   </p>
                 )}
                 <p className="mt-1">
