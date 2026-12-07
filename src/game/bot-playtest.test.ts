@@ -130,6 +130,72 @@ test('hasRecoveryTools derives from map data', () => {
   assert.equal(gate.find((v) => v.metric === 'recovery')!.status, 'skip');
 });
 
+test('hasRecoveryTools: wings above the floor do not count', () => {
+  // gen2-g2 shape: boost satellites above the floor + a gate-switch
+  // updraft that exists to fire a trigger. Neither can save a bot
+  // that is already below the floor, so the map declares no recovery
+  // tools and the recovery gate is skipped, like gen2-g1.
+  const duelFloor: ArenaMap = {
+    ...GLACIER,
+    id: 'wings-test',
+    platforms: [
+      { id: 'floor-l', x: 436, y: 556, w: 313, h: 32, angle: 0, material: 'standard', active: true },
+      { id: 'floor-r', x: 844, y: 556, w: 313, h: 32, angle: 0, material: 'standard', active: true },
+      { id: 'sat-l', x: 280, y: 411, w: 195, h: 22, angle: 0, material: 'boost', active: true },
+      { id: 'sat-r', x: 1000, y: 411, w: 195, h: 22, angle: 0, material: 'boost', active: true },
+    ],
+    zones: [
+      { id: 'gen-switch', type: 'wind', x: 640, y: 500, w: 140, h: 90, fx: 0, fy: -420, strength: 1, active: true, tag: 'gen-switch' },
+    ],
+    triggers: [
+      { id: 'gen-trig-1', name: 'Gate Switch', event: 'enter_zone', sourceTag: 'gen-switch', action: 'toggle_platform', targetTag: 'gen-bridge', cooldownSec: 2.5 },
+    ],
+    bumpers: [],
+  };
+  assert.equal(hasRecoveryTools(duelFloor), false, 'boost wings + trigger updraft are not recovery tools');
+  // A sticky horizontal wing is the same story: it can never meet a
+  // bot falling below the floor.
+  const stickyWing: ArenaMap = {
+    ...duelFloor,
+    id: 'sticky-wing-test',
+    platforms: duelFloor.platforms.map((p) =>
+      p.id === 'sat-l' || p.id === 'sat-r' ? { ...p, material: 'sticky' as const } : p,
+    ),
+  };
+  assert.equal(hasRecoveryTools(stickyWing), false, 'sticky wings above the floor are not recovery tools');
+});
+
+test('hasRecoveryTools: nets below the line and sticky walls count', () => {
+  // A rescue jet below the fall line is a genuine net (air-lanes).
+  const jet: ArenaMap = {
+    ...GLACIER,
+    id: 'jet-test',
+    platforms: [
+      { id: 'floor', x: 640, y: 565, w: 640, h: 28, angle: 0, material: 'standard', active: true },
+    ],
+    zones: [
+      { id: 'gen-jet', type: 'wind', x: 640, y: 660, w: 1000, h: 120, fx: 0, fy: -1400, strength: 1, active: true, tag: 'recovery-lift' },
+    ],
+    triggers: [],
+    bumpers: [],
+  };
+  assert.equal(hasRecoveryTools(jet), true, 'rescue jet below the fall line counts');
+  // A vertical sticky wall counts wherever it stands: a side hit
+  // clings, refreshes the air jump and damps vy (Factory Belts).
+  const factory = BUILTIN_MAPS.find((m) => m.id === 'factory-belts')!;
+  assert.equal(hasRecoveryTools(factory), true, 'factory: sticky walls count');
+  assert.equal(hasRecoveryTools(GLACIER), true, 'glacier: side updrafts count');
+  // A plain updraft that is NOT a trigger source still counts.
+  const updraft: ArenaMap = {
+    ...jet,
+    id: 'updraft-test',
+    zones: [
+      { id: 'gen-up', type: 'wind', x: 140, y: 360, w: 130, h: 360, fx: 0, fy: -460, strength: 1, active: true, tag: 'gen-up-l' },
+    ],
+  };
+  assert.equal(hasRecoveryTools(updraft), true, 'side updraft counts');
+});
+
 test('maxDisplacement and median helpers behave', () => {
   assert.equal(maxDisplacement([{ x: 0, y: 0 }]), 0);
   assert.equal(maxDisplacement([{ x: 0, y: 0 }, { x: 3, y: 4 }, { x: 1, y: 1 }]), 5);

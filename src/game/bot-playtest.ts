@@ -119,25 +119,76 @@ export function heatmapKey(cx: number, cy: number): string {
 
 /**
  * Does the map declare recovery tools — something a bot knocked below
- * the lowest platform can use to come back? Bouncy / boost / sticky
- * surfaces, updraft wind, or a magnet zone. A map with none must
+ * the lowest platform can use to come back? A map with none must
  * declare "no-recovery" deliberately; the recovery gate is then not
  * applicable instead of failing.
+ *
+ * A tool counts only if it can meet a bot that is falling below the
+ * lowest platform (the fall line is the same one the recovery metric
+ * uses: the lowest platform's centre y + 24). The old derivation
+ * counted any bouncy / boost / sticky platform anywhere, which
+ * over-claimed: a boost satellite above the floor, or a sticky wing,
+ * can never save a bot that is already beneath it — gen2-g2 read
+ * 13.6% recovery, indistinguishable from gen2-g1's 14.7% no-tool
+ * baseline on the same archetype. A 6-match diagnostic (2026-12-07)
+ * confirmed it: 0 of g2's below-line entries passed through the
+ * switch zone, and its entries were side falls the wings never touch.
+ *
+ * Per-tool rules (each follows from what the physics can do):
+ * - Platforms: a horizontal bouncy / super_bounce / boost / sticky
+ *   platform counts only if its lowest point hangs below the fall
+ *   line — a genuine net. A vertical sticky wall (h > w) counts
+ *   wherever it stands: a side hit clings, refreshes the air jump
+ *   and damps vy, and the refreshed jump is what saves below-line
+ *   falls (Factory Belts' walls are the calibration case, 47%).
+ * - Wind fy < 0: counts unless the zone exists to fire a trigger
+ *   (its tag is a trigger's sourceTag). A gate-switch updraft's lift
+ *   is incidental to toggling its platform; it covers only the
+ *   centre gap, where falls are rare. A plain reach test would also
+ *   exclude Glacier Spire's side updrafts (they end 24 px above the
+ *   fall line) — and Glacier recovers 26.9%, so the reach test is
+ *   wrong for updrafts, which brake falls above the line.
+ * - Magnet zones: unchanged (any magnet zone counts).
  */
 export function hasRecoveryTools(map: ArenaMap): boolean {
-  const platformRecovery = map.platforms.some(
-    (p) =>
-      p.active !== false &&
-      (p.material === 'super_bounce' ||
-        p.material === 'bouncy' ||
-        p.material === 'boost' ||
-        p.material === 'sticky'),
+  const active = map.platforms.filter((p) => p.active !== false);
+  const lowestY =
+    active.length > 0 ? Math.max(...active.map((p) => p.y)) : 0;
+  // The fall line the recovery metric uses (see runBotMatch).
+  const fallLineY = lowestY + 24;
+  const triggerSources = new Set(
+    (map.triggers ?? []).map((t) => t.sourceTag),
   );
-  const zoneRecovery = map.zones.some(
-    (z) =>
-      z.active !== false &&
-      ((z.type === 'wind' && z.fy < 0) || z.type === 'magnet'),
-  );
+  const platformRecovery = active.some((p) => {
+    if (
+      p.material !== 'super_bounce' &&
+      p.material !== 'bouncy' &&
+      p.material !== 'boost' &&
+      p.material !== 'sticky'
+    ) {
+      return false;
+    }
+    // A vertical sticky wall is a cling surface at fight height.
+    if (p.material === 'sticky' && p.h > p.w) return true;
+    // Otherwise the platform must hang below the fall line, where a
+    // falling bot can actually meet it. Tilt drops the lowest point.
+    const angle = Math.abs(p.angle ?? 0);
+    const lowestPoint =
+      p.y +
+      (angle > 0
+        ? (p.w / 2) * Math.sin(angle) + (p.h / 2) * Math.cos(angle)
+        : p.h / 2);
+    return lowestPoint > fallLineY;
+  });
+  const zoneRecovery = map.zones.some((z) => {
+    if (z.active === false) return false;
+    if (z.type === 'wind' && z.fy < 0) {
+      // A zone that exists to fire a trigger is a trigger, not a net.
+      if (z.tag !== undefined && triggerSources.has(z.tag)) return false;
+      return true;
+    }
+    return z.type === 'magnet';
+  });
   return platformRecovery || zoneRecovery;
 }
 

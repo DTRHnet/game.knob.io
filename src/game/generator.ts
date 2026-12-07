@@ -342,10 +342,18 @@ const SECONDARIES: Record<
         y: 300,
         w: 420,
         h: 420,
-        radius: 190,
+        // Gate-fix rounds 1-3 (2026-12-07): the magnet is non-monotonic
+        // for pinball duration — 320 -> 200 -> 130 cut the median
+        // 84.2 -> 66.8 -> 61.0 s, but 130 -> 90 regressed it to 80.7 s
+        // (a weak magnet lets bots spread to the bouncy walls and
+        // bounce without engaging; the field centralises the fight).
+        // 130 / 120 is the best measured point; the remaining 1 s
+        // needs a different lever (floor width, bumper impulse, or
+        // detonate frequency — see the gate-fix journal).
+        radius: 120,
         fx: 0,
         fy: 0,
-        strength: 320,
+        strength: 130,
         active: true,
         tag: 'gen-magnet',
       });
@@ -591,20 +599,36 @@ function buildAirLanes(ctx: BuildCtx): void {
     tag: 'gen-mid',
   };
   ctx.platforms.push(mid);
+  // Highs are always super_bounce, like the strip: the perch is part
+  // of the archetype's bounce identity (signatureMaterials), not a
+  // theme wing. A breakable high (sky theme) reads ~1% occupancy —
+  // bots land once and leave; a bouncy high re-contacts on every
+  // rebound (round 2: g4 gen-high-l 1.0% -> must clear 1.5%).
   const highL: MapPlatform = withWingParams({
     id: 'gen-high-l',
     x: lowX,
-    y: 345,
-    w: 320,
+    y: 385,
+    w: 360,
     h: 28,
     angle: 0,
-    material: ctx.wingMaterial,
+    material: 'super_bounce',
+    bounciness: 1.15,
     active: true,
   });
   ctx.platforms.push(highL, mirrorPlatform(highL));
   // Recovery strip + rescue jet: copied from Crosswind Flats (the jet
   // is wider than the strip so bots rise around its edges, never pinned
-  // under it — The Lift round 3).
+  // under it — The Lift round 3). Gate-fix rounds 1-3 (2026-12-07):
+  // the jet went full-width (w 1280) — the 2026-12-07 diagnostic
+  // showed air-lanes falls enter at the outer edges (x < 140),
+  // outside the old w=1000 jet. Round 2 reverted the strength to
+  // fy -1400, but g4 still stuck 20 at (126,578) and g3 fell to
+  // 19.5% recovery / 25.0% timeout — the trap is the boundary
+  // height, not the strength. Round 3 lowers the jet to y 690
+  // (top edge ~616, so bots arrive faster and punch through) and
+  // restores fy -2000 (round 1's g3: 32.2% recovery, 8.3% timeout).
+  // y 680 / h 80, not y 690 / h 120: the validator requires zones
+  // inside the arena (bottom 750 would be outside 720).
   ctx.platforms.push({
     id: 'gen-strip',
     x: 640,
@@ -634,9 +658,9 @@ function buildAirLanes(ctx: BuildCtx): void {
       id: 'gen-lane-high',
       type: 'wind',
       x: 640,
-      y: 315,
+      y: 295,
       w: 1000,
-      h: 80,
+      h: 40,
       fx: 360,
       fy: 0,
       strength: 1,
@@ -647,11 +671,11 @@ function buildAirLanes(ctx: BuildCtx): void {
       id: 'gen-jet',
       type: 'wind',
       x: 640,
-      y: 660,
-      w: 1000,
-      h: 120,
+      y: 680,
+      w: 1280,
+      h: 80,
       fx: 0,
-      fy: -1400,
+      fy: -2000,
       strength: 1,
       active: true,
       tag: 'recovery-lift',
@@ -712,8 +736,8 @@ function buildTower(ctx: BuildCtx): void {
   ctx.platforms.push({
     id: 'gen-top',
     x: 640,
-    y: 140,
-    w: 200,
+    y: 185,
+    w: 260,
     h: 20,
     angle: 0,
     material: 'standard',
@@ -1017,7 +1041,7 @@ function buildTerraces(ctx: BuildCtx): void {
       type: 'wind',
       x: 640,
       y: 685,
-      w: 420,
+      w: 340,
       h: 70,
       fx: 0,
       fy: -1200,
