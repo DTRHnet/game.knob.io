@@ -1,0 +1,16 @@
+{
+  "name": "knob-release-tools",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Leverine release signing tools for knob.io (dev-only; never bundled into the client).",
+  "dependencies": {
+    "@noble/post-quantum": "^0.7.1"
+  },
+  "scripts": {
+    "test": "node --test",
+    "keygen": "node keygen.mjs",
+    "release": "node release.mjs",
+    "verify": "node verify-release.mjs"
+  }
+}
