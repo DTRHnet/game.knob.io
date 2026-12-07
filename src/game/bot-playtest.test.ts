@@ -1,0 +1,139 @@
+/**
+ * Bot self-play harness (§3.3): determinism, metric consistency, and
+ * gate verdicts that name the failing metric. The full gate runs live
+ * in scripts/run-bot-playtest.ts (too slow for the unit suite); these
+ * tests run a small playtest (2 mixed + 4 symmetry matches).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_GATES,
+  gatePlaytest,
+  hasRecoveryTools,
+  heatmapCell,
+  heatmapKey,
+  maxDisplacement,
+  median,
+  runBotMatch,
+  runPlaytest,
+  type PlaytestReport,
+} from './bot-playtest';
+import { BUILTIN_MAPS } from './maps';
+import type { ArenaMap } from './types';
+
+const GLACIER = BUILTIN_MAPS.find((m) => m.id === 'glacier-spire')!;
+const TINY: PlaytestReport = runPlaytest(GLACIER, { mixedMatches: 2, symmetryMatches: 4, seedBase: 4242 });
+
+test('harness is deterministic under a fixed seed', () => {
+  const a = runPlaytest(GLACIER, { mixedMatches: 2, symmetryMatches: 4, seedBase: 4242 });
+  const b = runPlaytest(GLACIER, { mixedMatches: 2, symmetryMatches: 4, seedBase: 4242 });
+  // simSpeed / generatedAt are wall-clock; everything else must match.
+  const strip = (r: PlaytestReport) => {
+    const { generatedAt: _g, simSpeed: _s, ...rest } = r;
+    return rest;
+  };
+  assert.deepEqual(strip(a), strip(b));
+});
+
+test('small playtest metrics are internally consistent', () => {
+  assert.equal(TINY.mapId, 'glacier-spire');
+  assert.equal(TINY.duration.durationsSec.length, 2);
+  assert.ok(TINY.duration.medianSec > 0);
+  const kos = TINY.heatmap.totalRingOuts;
+  assert.equal(
+    TINY.heatmap.topCells.reduce((s, c) => s + c.count, 0) <= kos,
+    true,
+    'top cells are a subset of all ring-outs',
+  );
+  assert.ok(kos > 0, 'bots ring each other out');
+  // Occupancy shares sum to ~1 over contact ticks; unattributed is
+  // the separate share of ticks spent touching no platform.
+  const occSum = TINY.occupancy.perPlatform.reduce((s, p) => s + p.share, 0);
+  assert.ok(Math.abs(occSum - 1) < 0.01, `occupancy sums to 1, got ${occSum}`);
+  assert.ok(TINY.occupancy.unattributedShare >= 0 && TINY.occupancy.unattributedShare <= 1);
+  assert.equal(TINY.occupancy.perPlatform.length, GLACIER.platforms.length);
+  assert.equal(TINY.symmetry.matches, 4);
+  assert.equal(TINY.symmetry.team1Wins + TINY.symmetry.team2Wins, 4);
+  assert.equal(TINY.symmetry.decided, 4);
+  assert.equal(TINY.unfinished.mixed, 0);
+  assert.equal(TINY.unfinished.symmetry, 0);
+  assert.equal(TINY.seats.winsBySeat.reduce((s, w) => s + w, 0), 4);
+  // Every verdict names its metric and carries a threshold.
+  for (const v of TINY.verdicts) {
+    assert.ok(v.metric.length > 0);
+    assert.ok(v.threshold.length > 0);
+    assert.ok(v.detail.length > 0);
+  }
+  assert.ok(TINY.simSpeed.stepsPerSec > 120, `sim runs faster than real time (${TINY.simSpeed.stepsPerSec} steps/s)`);
+});
+
+test('a single bot match reports the §3.3 per-match fields', () => {
+  const m = runBotMatch(GLACIER, { seed: 99 });
+  assert.ok(m.finished, 'match finishes');
+  assert.ok(m.durationSec > 0 && m.durationSec <= 120);
+  assert.ok(m.winnerId !== null);
+  assert.ok(m.totalSpawns >= 4);
+  assert.ok(m.ringOuts.length > 0);
+  assert.equal(m.firstStockLoserId !== null, m.ringOuts.length > 0);
+  assert.ok(m.totalGroundedTicks > 0);
+  for (const ko of m.ringOuts) {
+    const { cx, cy } = heatmapCell(ko.x, ko.y);
+    assert.equal(ko.cell, heatmapKey(cx, cy));
+  }
+});
+
+test('mirrorSeats changes the seat assignment (other orientation)', () => {
+  const a = runBotMatch(GLACIER, { seed: 7, mirrorSeats: false });
+  const b = runBotMatch(GLACIER, { seed: 7, mirrorSeats: true });
+  // Same cast, reversed seats: at least the winner seat or the
+  // first-stock loser usually differs; determinism is the hard check.
+  const a2 = runBotMatch(GLACIER, { seed: 7, mirrorSeats: false });
+  assert.deepEqual(
+    { w: a.winnerSeat, d: a.durationSec, kos: a.ringOuts.length },
+    { w: a2.winnerSeat, d: a2.durationSec, kos: a2.ringOuts.length },
+  );
+  assert.notDeepEqual(
+    { w: a.winnerSeat, kos: a.ringOuts.map((k) => k.playerId) },
+    { w: b.winnerSeat, kos: b.ringOuts.map((k) => k.playerId) },
+  );
+});
+
+test('gate verdicts name the failing metric', () => {
+  const impossible = gatePlaytest(TINY, { ...DEFAULT_GATES, durationMedianMinSec: 1000, durationMedianMaxSec: 2000, occupancyMinShare: 0.99 });
+  const dur = impossible.find((v) => v.metric === 'duration-median')!;
+  assert.equal(dur.status, 'fail');
+  assert.match(dur.detail, /median match/);
+  const occ = impossible.find((v) => v.metric === 'occupancy')!;
+  assert.equal(occ.status, 'fail');
+  assert.match(occ.detail, /occupancy: .* — dead geometry/);
+});
+
+test('symmetry / seat gates skip when too few same-skill matches', () => {
+  const sym = TINY.verdicts.find((v) => v.metric === 'symmetry')!;
+  assert.equal(sym.status, 'skip');
+  assert.match(sym.detail, /only 4 decided same-skill matches/);
+  const seat = TINY.verdicts.find((v) => v.metric === 'seat-advantage')!;
+  assert.equal(seat.status, 'skip');
+});
+
+test('hasRecoveryTools derives from map data', () => {
+  assert.equal(hasRecoveryTools(GLACIER), true, 'glacier: super_bounce + boost + updrafts');
+  const bare: ArenaMap = {
+    ...GLACIER,
+    id: 'bare-test',
+    platforms: [{ id: 'only', x: 640, y: 540, w: 540, h: 34, angle: 0, material: 'standard', active: true }],
+    zones: [],
+    bumpers: [],
+  };
+  assert.equal(hasRecoveryTools(bare), false, 'one standard platform, no zones');
+  const gate = gatePlaytest({ ...TINY, hasRecoveryTools: false, recovery: { attempts: 0, successes: 0, rate: null } }, DEFAULT_GATES);
+  assert.equal(gate.find((v) => v.metric === 'recovery')!.status, 'skip');
+});
+
+test('maxDisplacement and median helpers behave', () => {
+  assert.equal(maxDisplacement([{ x: 0, y: 0 }]), 0);
+  assert.equal(maxDisplacement([{ x: 0, y: 0 }, { x: 3, y: 4 }, { x: 1, y: 1 }]), 5);
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 3, 2]), 2.5);
+  assert.equal(median([]), 0);
+});
