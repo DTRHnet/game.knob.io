@@ -291,6 +291,39 @@ below the line and sticky walls do).
   (`docs/generator-v2-gatefix-r5-g7-8001.json`,
   `docs/generator-v2-gatefix-r5-g7-9001.json`).
 
+## Round 6 — two-seed evaluation (option b), 2026-12-07 ~05:30 EST
+
+- No code or map data changed. Ran the full 9-candidate gate at
+  seedBase 9001 (`docs/generator-v2-gatefix-r6-9001-2026-12-07.json`,
+  24 mixed + 40 symmetry) and compared it against the canonical
+  7001 proof (`docs/generator-v2-gate-2026-12-07.json`).
+- Result: **5/9 at 9001 vs 8/9 at 7001.** Passing at both seeds:
+  g1, g2 (recovery skipped at both — no recovery tools), g4, g6, g9.
+- Flips:
+  - g3 air-lanes: timeout 20.8% -> 33.3% (gate <25%). The round-5
+    high-lane fix bought margin at 7001 only — a knife-edge at n=24
+    (5/24 vs 8/24).
+  - g5 tower: stuck 0 -> 1 (seat 2, (680,153), 87.67 s). A single
+    chaotic trajectory, new at 9001.
+  - g7 pinball: stuck 1 -> 0, but median 51.5 s -> 62.4 s (gate
+    <=60 s). Fails at 2 of 3 seeds on different metrics; medians
+    across seeds 51.5 / 53.8 / 62.4 — genuinely marginal on
+    duration, not just the 7001 stall.
+  - g8 pit: recovery 21.7% -> 19.4% (gate >=20%, four recoveries
+    short of the line) + stuck 0 -> 1 (seat 1, (388,428), 8.94 s).
+- Reading: the single-seed gate is not a robust promotion signal —
+  4 of 9 verdicts flip across two seeds, and three of the four 9001
+  failures are single-incident or within a few points of the line.
+  The stuck gate (0 incidents over 64 matches) is the brittlest:
+  one chaotic trajectory anywhere fails a map. Chasing these with
+  per-map geometry levers would be whack-a-mole; the next step is a
+  gate-design decision, not another lever round.
+- Next (Kev's call): (i) require two-seed agreement for promotion;
+  (ii) soften the stuck gate (allow 1 incident, or a stuck rate)
+  and re-check the g3/g8 margins; or (iii) accept single-seed with
+  known flakiness. Trust-ladder wiring (plan 3.2) still not started.
+  Push of the Pi-local commits rides the imac2 route later.
+
 ## Notes
 
 - The gate-proof runner writes the JSON without a notes field, so
