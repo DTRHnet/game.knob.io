@@ -300,6 +300,9 @@ export interface ArenaMap {
   physicsOverrides?: Partial<PhysicsCVars>;
   bounds: { width: number; height: number };
   bgStyle: 'slate_grid' | 'glacier' | 'forge' | 'reactor' | 'sky' | 'mesa';
+  /** §5.2: per-map accent colour + motif name (data only; the renderer reads them once task 222 lands). */
+  accent?: string;
+  motif?: string;
   platforms: MapPlatform[];
   zones: MapZone[];
   joints: MapJoint[];

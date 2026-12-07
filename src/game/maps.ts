@@ -1,4 +1,5 @@
-import { ArenaMap, GameMode, MapPlatform, SurfaceMaterial } from './types';
+import { ArenaMap, GameMode } from './types';
+import { generateMapV2 } from './generator';
 
 export const ARENA_WIDTH = 1280;
 export const ARENA_HEIGHT = 720;
@@ -524,204 +525,17 @@ export const BUILTIN_MAPS: ArenaMap[] = [
   },
 ];
 
-// Deterministic PRNG (Mulberry32) for Daily / Weekly / Custom Seed Hybrid Maps
-function hashSeed(str: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function createRng(seedStr: string): () => number {
-  let a = hashSeed(seedStr);
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
+// Generator v2 (Helper board task 223): the archetype grammar lives in
+// src/game/generator.ts. This keeps the v1 signature so the Daily /
+// Weekly / lobby callers work unchanged — the layout they get is now a
+// v2 candidate (archetype picked from the seed).
 export function generateProceduralMap(
   seed: string,
   pool: 'daily' | 'weekly' | 'community' = 'daily',
   mode: GameMode = 'classic',
-  advancedPhysics = false
+  advancedPhysics = false,
 ): ArenaMap {
-  const rng = createRng(seed);
-  const materials: SurfaceMaterial[] = [
-    'standard',
-    'ice',
-    'bouncy',
-    'super_bounce',
-    'sticky',
-    'boost',
-    'conveyor',
-    'breakable',
-    'soft',
-  ];
-  const bgStyles: ArenaMap['bgStyle'][] = ['slate_grid', 'glacier', 'forge', 'reactor'];
-  const bgStyle = bgStyles[Math.floor(rng() * bgStyles.length)];
-
-  const platforms: MapPlatform[] = [];
-  const baseMat = materials[Math.floor(rng() * 3)]; // standard, ice, or bouncy/soft
-  const centerW = 280 + Math.floor(rng() * 200);
-  const centerY = 490 + Math.floor(rng() * 75);
-
-  platforms.push({
-    id: `proc-center`,
-    x: 640,
-    y: centerY,
-    w: centerW,
-    h: 28,
-    angle: 0,
-    material: baseMat === 'bouncy' ? 'soft' : baseMat,
-    active: true,
-    tag: 'proc-core',
-  });
-
-  // Symmetric wing platforms (hybrid curated-balance structure)
-  const wingCount = 2 + Math.floor(rng() * 2);
-  for (let i = 0; i < wingCount; i++) {
-    const offsetX = 210 + Math.floor(rng() * 230);
-    const y = 240 + Math.floor(rng() * 250);
-    const w = 140 + Math.floor(rng() * 110);
-    const mat = materials[Math.floor(rng() * materials.length)];
-    const tilt = (rng() - 0.5) * 0.24;
-    const convSpeed = mat === 'conveyor' ? (rng() > 0.5 ? 200 : -200) : undefined;
-
-    platforms.push({
-      id: `proc-w-l-${i}`,
-      x: 640 - offsetX,
-      y,
-      w,
-      h: 22,
-      angle: tilt,
-      material: mat,
-      conveyorSpeed: convSpeed,
-      breakableHp: mat === 'breakable' ? 85 : undefined,
-      bounciness: mat === 'bouncy' ? 1.48 : undefined,
-      active: true,
-    });
-    platforms.push({
-      id: `proc-w-r-${i}`,
-      x: 640 + offsetX,
-      y,
-      w,
-      h: 22,
-      angle: -tilt,
-      material: mat,
-      conveyorSpeed: convSpeed !== undefined ? -convSpeed : undefined,
-      breakableHp: mat === 'breakable' ? 85 : undefined,
-      bounciness: mat === 'bouncy' ? 1.48 : undefined,
-      active: true,
-    });
-  }
-
-  // Optional top floating island
-  if (rng() > 0.3) {
-    platforms.push({
-      id: 'proc-top',
-      x: 640,
-      y: 200 + Math.floor(rng() * 55),
-      w: 190 + Math.floor(rng() * 80),
-      h: 20,
-      angle: 0,
-      material: rng() > 0.5 ? 'ice' : 'bouncy',
-      bounciness: 1.45,
-      moveAxis: rng() > 0.45 ? 'x' : 'none',
-      moveRange: 90,
-      moveSpeed: 1.15,
-      active: true,
-    });
-  }
-
-  const zones: ArenaMap['zones'] = [];
-  if (rng() > 0.35) {
-    const isMagnet = rng() > 0.5;
-    zones.push({
-      id: 'proc-zone-1',
-      type: isMagnet ? 'magnet' : 'wind',
-      x: 640,
-      y: 340,
-      w: 240,
-      h: 220,
-      radius: 190,
-      fx: isMagnet ? 0 : (rng() > 0.5 ? 360 : -360),
-      fy: isMagnet ? 0 : -460,
-      strength: isMagnet ? (rng() > 0.5 ? 540 : -480) : 1,
-      active: true,
-      tag: 'proc-field',
-    });
-  }
-
-  const joints: ArenaMap['joints'] = advancedPhysics
-    ? [
-        {
-          id: 'proc-joint-1',
-          x: 640,
-          y: 345,
-          length: 155,
-          thickness: 16,
-          angularSpeed: rng() > 0.5 ? 1.4 : -1.4,
-          angle: 0,
-          material: 'standard',
-        },
-      ]
-    : [];
-
-  const bumpers: ArenaMap['bumpers'] = [
-    {
-      id: 'proc-bmp-1',
-      x: 640,
-      y: centerY - 125,
-      radius: 20,
-      impulse: 380,
-      explosive: advancedPhysics,
-      cooldown: advancedPhysics ? 3.2 : 0.4,
-    },
-  ];
-
-  const label =
-    pool === 'daily'
-      ? `Daily Challenge (${seed})`
-      : pool === 'weekly'
-      ? `Weekly Seed (${seed})`
-      : `Seed: ${seed}`;
-
-  return {
-    id: `proc-${pool}-${seed}`,
-    name: label,
-    author: 'Hybrid Generator',
-    version: '1.0.0',
-    changelog: `Procedural hybrid layout generated from seed "${seed}".`,
-    pool,
-    supportedModes: ['classic', 'koth', 'survival', 'ctf', 'arcade'],
-    recommendedMode: mode,
-    advancedPhysics,
-    bounds: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
-    bgStyle,
-    platforms,
-    zones,
-    joints,
-    bumpers,
-    triggers: [],
-    spawns: [
-      { id: 'ps1', x: 540, y: centerY - 60, team: 1 },
-      { id: 'ps2', x: 740, y: centerY - 60, team: 2 },
-      { id: 'ps3', x: 410, y: 200, team: 1 },
-      { id: 'ps4', x: 870, y: 200, team: 2 },
-    ],
-    objectives: [
-      { type: 'koth_hill', x: 640, y: 295, radius: 85 },
-      { type: 'ctf_flag', x: 640, y: centerY - 50, radius: 22 },
-      { type: 'ctf_goal_a', x: 250, y: 420, radius: 42 },
-      { type: 'ctf_goal_b', x: 1030, y: 420, radius: 42 },
-    ],
-  };
+  return generateMapV2(seed, { pool, mode, advancedPhysics });
 }
 
 export function getDailyChallengeMap(): ArenaMap {

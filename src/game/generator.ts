@@ -1,0 +1,1581 @@
+/**
+ * Generator v2 — the §3.1 archetype grammar (approaches B+C) for knob.io.
+ *
+ * Upgrades `generateProceduralMap` (v1: one implicit archetype, random
+ * materials, no triggers, fixed spawns) into a template + variation
+ * grammar:
+ *
+ * - Six archetypes seeded from the shipped maps (Glacier Spire, Factory
+ *   Belts) and the six Pack-1 slate maps. Each archetype is a parametric
+ *   template with typed slots (centrepiece, wing, hazard, recovery,
+ *   field) — the §4 slate, mechanized.
+ * - Slot fills with compatibility rules (see `validateGeneratedMap`):
+ *   hazard slots keep 120 px from spawns, exactly one primary gimmick
+ *   + at most one secondary system (research P1), platform/bumper/zone
+ *   budgets from the plan §1.5.
+ * - Theme pass: palette + motif + material dressing chosen as a unit
+ *   (§5) — every non-signature platform material comes from the theme's
+ *   curated set, ending the v1 material-soup problem. Each archetype's
+ *   signature materials (its gimmick: the breakable bridge, the bounce
+ *   strip, the bouncy bowl) are fixed by the archetype, not the theme —
+ *   a forge Pinball is still a bouncy bowl. `accent`/`motif` ride as
+ *   data (plan §5.2); the renderer reads them once task 222 lands.
+ * - Triggers included from day one: timer / reverse-wind / detonate
+ *   slots exist in the grammar (dormant catalogue §2.2).
+ * - Spawn templates per archetype: spawns sit on the archetype's own
+ *   platforms, not the v1 fixed 4-point template at y=200.
+ * - Every output is a candidate, not a map: `validateGeneratedMap`
+ *   checks it structurally, and the §3.3 harness
+ *   (scripts/run-generator-gate.ts) gates it before anything ships.
+ * - Seed determinism: generation is driven only by a Mulberry32 PRNG
+ *   seeded from the seed string — a frozen seed re-generates the
+ *   identical map (the §3.2 trust ladder depends on it).
+ *
+ * Fairness is structural: every archetype is built mirror-symmetric
+ * (platforms, spawns, bumpers, joints are mirrored pairs; centreline
+ * elements stand alone). Two deliberate exceptions, both shared by
+ * both teams and checked empirically by the harness's symmetry audit:
+ * centreline wind rivers (a one-way river is a field, not a side
+ * advantage — Crosswind Flats ships this way) and mover phase (the
+ * tower's counter-phased lifts). The validator checks geometry, not
+ * mover phase.
+ *
+ * Helper board task 223, second half. Docs: docs/generator-v2-2026-12-07.md.
+ */
+import type {
+  ArenaMap,
+  GameMode,
+  MapBumper,
+  MapJoint,
+  MapPlatform,
+  MapSpawn,
+  MapTrigger,
+  MapZone,
+  PhysicsCVars,
+  SurfaceMaterial,
+} from './types';
+
+/** Bounds are fixed at 1280x720 (plan §1.5: physics uses the global ARENA_*). */
+const ARENA_W = 1280;
+const ARENA_H = 720;
+
+/** No hazard anchor / explosive bumper within this of a spawn (§2.4). */
+const SPAWN_HAZARD_CLEARANCE_PX = 120;
+/** Plain bumpers keep a smaller berth (Pinball's nearest is 93 px). */
+const SPAWN_BUMPER_CLEARANCE_PX = 60;
+/** Lowest platform top: leaves >=130 px of fall space for recovery (§3.3). */
+const LOWEST_PLATFORM_TOP_MAX_Y = 590;
+
+// ---------------------------------------------------------------------------
+// Deterministic PRNG (Mulberry32, moved verbatim from maps.ts v1)
+// ---------------------------------------------------------------------------
+
+function hashSeed(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function createRng(seedStr: string): () => number {
+  let a = hashSeed(seedStr);
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pick<T>(rng: () => number, arr: readonly T[]): T {
+  return arr[Math.floor(rng() * arr.length)];
+}
+
+function jitter(rng: () => number, v: number, frac: number): number {
+  return v * (1 + (rng() * 2 - 1) * frac);
+}
+
+// ---------------------------------------------------------------------------
+// Themes (§5): palette + motif + material dressing chosen as a unit.
+// ---------------------------------------------------------------------------
+
+export interface GeneratorTheme {
+  id: string;
+  bgStyle: ArenaMap['bgStyle'];
+  motif: string;
+  accent: string;
+  /** Curated material set: every platform material on a map of this theme comes from here. */
+  materials: SurfaceMaterial[];
+  /** Materials wings / satellites may draw from (one is picked per map). */
+  wings: SurfaceMaterial[];
+}
+
+export const GENERATOR_THEMES: GeneratorTheme[] = [
+  {
+    id: 'glacier',
+    bgStyle: 'glacier',
+    motif: 'peaks + aurora',
+    accent: '#7dd3fc',
+    materials: ['standard', 'ice', 'super_bounce', 'boost'],
+    wings: ['ice', 'super_bounce', 'boost'],
+  },
+  {
+    id: 'forge',
+    bgStyle: 'forge',
+    motif: 'chimneys',
+    accent: '#f59e0b',
+    materials: ['standard', 'conveyor', 'breakable', 'sticky', 'boost'],
+    wings: ['conveyor', 'sticky', 'boost'],
+  },
+  {
+    id: 'reactor',
+    bgStyle: 'reactor',
+    motif: 'rings',
+    accent: '#a78bfa',
+    materials: ['standard', 'bouncy', 'super_bounce', 'soft'],
+    wings: ['bouncy', 'soft', 'super_bounce'],
+  },
+  {
+    id: 'sky',
+    bgStyle: 'sky',
+    motif: 'clouds + hills',
+    accent: '#4ade80',
+    materials: ['standard', 'bouncy', 'breakable', 'sticky'],
+    wings: ['bouncy', 'breakable'],
+  },
+  {
+    id: 'mesa',
+    bgStyle: 'mesa',
+    motif: 'buttes + water tower',
+    accent: '#fbbf24',
+    materials: ['standard', 'super_bounce', 'boost', 'soft'],
+    wings: ['super_bounce', 'boost', 'soft'],
+  },
+  {
+    id: 'slate',
+    bgStyle: 'slate_grid',
+    motif: 'caldera rim',
+    accent: '#a3e635',
+    materials: ['standard', 'breakable', 'sticky', 'soft'],
+    wings: ['breakable', 'sticky', 'soft'],
+  },
+];
+
+const THEME_BY_ID: Record<string, GeneratorTheme> = Object.fromEntries(
+  GENERATOR_THEMES.map((t) => [t.id, t]),
+);
+
+// ---------------------------------------------------------------------------
+// Mirror symmetry helpers (platforms/spawns/zones/joints/bumpers)
+// ---------------------------------------------------------------------------
+
+function mirrorPlatform(p: MapPlatform): MapPlatform {
+  const m: MapPlatform = { ...p, id: p.id.replace(/-l$/, '-r'), x: ARENA_W - p.x, angle: -p.angle };
+  if (m.tag !== undefined) m.tag = m.tag.replace(/-l$/, '-r');
+  if (m.conveyorSpeed !== undefined) m.conveyorSpeed = -m.conveyorSpeed;
+  if (m.boostImpulse !== undefined) m.boostImpulse = -m.boostImpulse;
+  if (m.moveAxis === 'x' && m.moveSpeed !== undefined) m.moveSpeed = -m.moveSpeed;
+  return m;
+}
+
+function mirrorZone(z: MapZone): MapZone {
+  const m: MapZone = { ...z, id: z.id.replace(/-l$/, '-r'), x: ARENA_W - z.x, fx: -z.fx };
+  if (m.tag !== undefined) m.tag = m.tag.replace(/-l$/, '-r');
+  return m;
+}
+
+function mirrorJoint(j: MapJoint): MapJoint {
+  return {
+    ...j,
+    id: j.id.replace(/-l$/, '-r'),
+    x: ARENA_W - j.x,
+    angle: Math.PI - j.angle,
+    angularSpeed: -j.angularSpeed,
+  };
+}
+
+function mirrorBumper(b: MapBumper): MapBumper {
+  return { ...b, id: b.id.replace(/-l$/, '-r'), x: ARENA_W - b.x };
+}
+
+function mirrorSpawn(s: MapSpawn, id: string, team: 0 | 1 | 2): MapSpawn {
+  return { id, x: ARENA_W - s.x, y: s.y, team };
+}
+
+function platformTop(p: MapPlatform): number {
+  return p.y - p.h / 2;
+}
+
+/**
+ * Fill in the per-material fields the sim needs for a wing platform.
+ * Wing materials are drawn from the theme (v1 set these too); a
+ * conveyor with no speed or a boost with no impulse would be a
+ * mislabelled standard platform. Applied before mirroring — the
+ * mirror negates conveyorSpeed / boostImpulse (both feed the centre,
+ * like Factory Belts).
+ */
+function withWingParams(p: MapPlatform): MapPlatform {
+  if (p.material === 'conveyor' && p.conveyorSpeed === undefined) p.conveyorSpeed = 200;
+  if (p.material === 'boost' && p.boostImpulse === undefined) p.boostImpulse = 310;
+  if (p.material === 'breakable' && p.breakableHp === undefined) p.breakableHp = 85;
+  if (p.material === 'bouncy' && p.bounciness === undefined) p.bounciness = 1.3;
+  return p;
+}
+
+/** A spawn standing on a platform, 60 px above its top surface. */
+function spawnAbove(p: MapPlatform, dx: number, team: 1 | 2, id: string): MapSpawn {
+  return { id, x: p.x + dx, y: platformTop(p) - 60, team };
+}
+
+// ---------------------------------------------------------------------------
+// Build context + archetype definitions
+// ---------------------------------------------------------------------------
+
+export type GeneratorArchetypeId =
+  | 'duel-floor'
+  | 'air-lanes'
+  | 'tower'
+  | 'pinball'
+  | 'pit'
+  | 'terraces';
+
+export type SecondaryId = 'bumper' | 'joint' | 'magnet' | 'updrafts';
+export type TriggerId = 'timer-wind' | 'break-surge' | 'detonate' | 'gate-switch';
+
+export interface BuildCtx {
+  rng: () => number;
+  seed: string;
+  def: ArchetypeDef;
+  theme: GeneratorTheme;
+  mode: GameMode;
+  advancedPhysics: boolean;
+  pool: ArenaMap['pool'];
+  wingMaterial: SurfaceMaterial;
+  platforms: MapPlatform[];
+  zones: MapZone[];
+  joints: MapJoint[];
+  bumpers: MapBumper[];
+  triggers: MapTrigger[];
+  spawns: MapSpawn[];
+  objectives: ArenaMap['objectives'];
+  physicsOverrides?: Partial<PhysicsCVars>;
+}
+
+export interface ArchetypeDef {
+  id: GeneratorArchetypeId;
+  name: string;
+  seededFrom: string;
+  primaryGimmick: string;
+  defaultTheme: string;
+  themes: string[];
+  supportedModes: GameMode[];
+  /** Materials fixed by the archetype's gimmick (not governed by the theme). */
+  signatureMaterials: SurfaceMaterial[];
+  /** Where the shared 'bumper' secondary sits (checked clear of spawns). */
+  bumperSpot: { x: number; y: number };
+  /** Where the shared 'joint' secondary sits (sweep checked clear of spawns). */
+  jointSpot: { x: number; y: number };
+  secondaries: SecondaryId[];
+  triggers: TriggerId[];
+  /** timer-wind flips this wind zone (if set); otherwise a river is added. */
+  flippableWindTag?: string;
+  /** gate-switch toggles the platform carrying this tag. */
+  toggleTargetTag?: string;
+  /** break-surge fires when the breakable carrying this tag shatters. */
+  breakableTag?: string;
+  ctfFlag: { x: number; y: number };
+  /** Left goal spot; the right goal is its mirror. */
+  ctfGoals: { x: number; y: number };
+  build: (ctx: BuildCtx) => void;
+}
+
+// ---------------------------------------------------------------------------
+// Secondary systems (at most one per map — research P1 gimmick budget)
+// ---------------------------------------------------------------------------
+
+const SECONDARIES: Record<
+  SecondaryId,
+  { label: string; needsAdvanced: boolean; apply: (ctx: BuildCtx) => void }
+> = {
+  bumper: {
+    label: 'centre bumper',
+    needsAdvanced: false,
+    apply: (ctx) => {
+      ctx.bumpers.push({
+        id: 'gen-bmp-1',
+        x: ctx.def.bumperSpot.x,
+        y: ctx.def.bumperSpot.y,
+        radius: 20,
+        impulse: 380,
+        explosive: false,
+        cooldown: 0.4,
+      });
+    },
+  },
+  joint: {
+    label: 'centre hammer joint',
+    needsAdvanced: true,
+    apply: (ctx) => {
+      ctx.joints.push({
+        id: 'gen-joint-1',
+        x: ctx.def.jointSpot.x,
+        y: ctx.def.jointSpot.y,
+        length: 155,
+        thickness: 16,
+        angularSpeed: ctx.rng() > 0.5 ? 1.4 : -1.4,
+        angle: 0,
+        material: 'standard',
+      });
+    },
+  },
+  magnet: {
+    label: 'centre magnet field',
+    needsAdvanced: false,
+    apply: (ctx) => {
+      ctx.zones.push({
+        id: 'gen-mag-1',
+        type: 'magnet',
+        x: 640,
+        y: 300,
+        w: 420,
+        h: 420,
+        radius: 190,
+        fx: 0,
+        fy: 0,
+        strength: 320,
+        active: true,
+        tag: 'gen-magnet',
+      });
+    },
+  },
+  updrafts: {
+    label: 'side updraft pair',
+    needsAdvanced: false,
+    apply: (ctx) => {
+      const left: MapZone = {
+        id: 'gen-up-l',
+        type: 'wind',
+        x: 140,
+        y: 360,
+        w: 130,
+        h: 360,
+        fx: 0,
+        fy: -460,
+        strength: 1,
+        active: true,
+        tag: 'gen-up-l',
+      };
+      ctx.zones.push(left, mirrorZone(left));
+    },
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Trigger slots (dormant catalogue §2.2, in the grammar from day one)
+// ---------------------------------------------------------------------------
+
+const TRIGGERS: Record<
+  TriggerId,
+  { label: string; isApplicable: (ctx: BuildCtx) => boolean; apply: (ctx: BuildCtx) => void }
+> = {
+  'timer-wind': {
+    label: 'timer reverses a wind zone',
+    isApplicable: () => true,
+    apply: (ctx) => {
+      const tag = ctx.def.flippableWindTag ?? 'gen-river';
+      if (!ctx.def.flippableWindTag) {
+        // No flippable wind on this archetype: add a centre river.
+        // y 240 keeps it clear of every archetype's spawn points.
+        ctx.zones.push({
+          id: 'gen-river',
+          type: 'wind',
+          x: 640,
+          y: 240,
+          w: 760,
+          h: 60,
+          fx: ctx.rng() > 0.5 ? 300 : -300,
+          fy: 0,
+          strength: 1,
+          active: true,
+          tag: 'gen-river',
+        });
+      }
+      const interval = 7 + Math.floor(ctx.rng() * 5);
+      ctx.triggers.push({
+        id: 'gen-trig-1',
+        name: 'River Reversal',
+        event: 'timer',
+        sourceTag: tag,
+        intervalSec: interval,
+        action: 'reverse_wind',
+        targetTag: tag,
+        cooldownSec: interval,
+      });
+    },
+  },
+  'break-surge': {
+    label: 'shattering the breakable pulses a low-g bay',
+    isApplicable: (ctx) => ctx.def.breakableTag !== undefined,
+    apply: (ctx) => {
+      ctx.zones.push({
+        id: 'gen-lowg',
+        type: 'gravity',
+        x: 640,
+        y: 260,
+        w: 280,
+        h: 140,
+        fx: 0,
+        fy: 0.45,
+        strength: 0.45,
+        active: true,
+        tag: 'gen-lowg',
+      });
+      ctx.triggers.push({
+        id: 'gen-trig-1',
+        name: 'Shatter Surge',
+        event: 'on_break',
+        sourceTag: ctx.def.breakableTag as string,
+        action: 'pulse_gravity',
+        targetTag: 'gen-lowg',
+        cooldownSec: 4,
+      });
+    },
+  },
+  detonate: {
+    label: 'shattering the fuse detonates the mines',
+    isApplicable: (ctx) =>
+      ctx.advancedPhysics && ctx.bumpers.some((b) => b.explosive),
+    apply: (ctx) => {
+      ctx.platforms.push({
+        id: 'gen-fuse',
+        x: 640,
+        y: 290,
+        w: 120,
+        h: 22,
+        angle: 0,
+        material: 'breakable',
+        breakableHp: 75,
+        active: true,
+        tag: 'gen-fuse',
+      });
+      ctx.triggers.push({
+        id: 'gen-trig-1',
+        name: 'Fuse Detonation',
+        event: 'on_break',
+        sourceTag: 'gen-fuse',
+        action: 'detonate_bumpers',
+        targetTag: 'gen-mines',
+        cooldownSec: 5,
+      });
+    },
+  },
+  'gate-switch': {
+    label: 'standing in the switch zone toggles a platform',
+    isApplicable: (ctx) => ctx.def.toggleTargetTag !== undefined,
+    apply: (ctx) => {
+      ctx.zones.push({
+        id: 'gen-switch',
+        type: 'wind',
+        x: 640,
+        y: 500,
+        w: 140,
+        h: 90,
+        fx: 0,
+        fy: -420,
+        strength: 1,
+        active: true,
+        tag: 'gen-switch',
+      });
+      ctx.triggers.push({
+        id: 'gen-trig-1',
+        name: 'Gate Switch',
+        event: 'enter_zone',
+        sourceTag: 'gen-switch',
+        action: 'toggle_platform',
+        targetTag: ctx.def.toggleTargetTag as string,
+        cooldownSec: 2.5,
+      });
+    },
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Archetype builders. Geometry is jittered around the proven Pack-1 /
+// shipped values; the calibrated parts (lanes, jets, fall space) are
+// copied, not re-invented — the gate-fix rounds in
+// docs/bot-playtest-harness-2026-12-07.md are the authority.
+// ---------------------------------------------------------------------------
+
+function buildDuelFloor(ctx: BuildCtx): void {
+  const { rng } = ctx;
+  const gap = 90 + rng() * 40;
+  const halfW = 280 + rng() * 50;
+  const halfY = 555 + rng() * 10;
+  const floorL: MapPlatform = {
+    id: 'gen-floor-l',
+    x: 640 - gap / 2 - halfW / 2,
+    y: halfY,
+    w: halfW,
+    h: 32,
+    angle: 0,
+    material: 'standard',
+    active: true,
+  };
+  ctx.platforms.push(floorL, mirrorPlatform(floorL));
+  // Breakable bridge spans the gap (the Factory pattern). A bridge OVER
+  // the fight is a loop-jump trap (Breaker Yard gate rounds 1–3); the
+  // split floor + spanning bridge is the fix.
+  const rise = 95 + rng() * 15;
+  const bridge: MapPlatform = {
+    id: 'gen-bridge',
+    x: 640,
+    y: halfY - rise - 5,
+    w: gap + 80,
+    h: 22,
+    angle: 0,
+    material: 'breakable',
+    breakableHp: 90,
+    active: true,
+    tag: 'gen-bridge',
+  };
+  ctx.platforms.push(bridge);
+  const satW = 170 + rng() * 30;
+  const satL: MapPlatform = withWingParams({
+    id: 'gen-sat-l',
+    x: 270 + (rng() - 0.5) * 40,
+    y: 395 + rng() * 20,
+    w: satW,
+    h: 22,
+    angle: 0,
+    material: ctx.wingMaterial,
+    active: true,
+  });
+  ctx.platforms.push(satL, mirrorPlatform(satL));
+  const s1 = spawnAbove(floorL, 0, 1, 's1');
+  const s3 = spawnAbove(satL, 0, 1, 's3');
+  ctx.spawns.push(s1, mirrorSpawn(s1, 's2', 2), s3, mirrorSpawn(s3, 's4', 2));
+  ctx.objectives.push({ type: 'koth_hill', x: 640, y: bridge.y - 85, radius: 85 });
+}
+
+function buildAirLanes(ctx: BuildCtx): void {
+  const { rng } = ctx;
+  const lowX = 300 + (rng() - 0.5) * 30;
+  const lowL: MapPlatform = {
+    id: 'gen-low-l',
+    x: lowX,
+    y: 565,
+    w: 320,
+    h: 28,
+    angle: 0,
+    material: 'standard',
+    active: true,
+  };
+  ctx.platforms.push(lowL, mirrorPlatform(lowL));
+  // Mid platform bobs (range 20) — the proven wedge fix (Crosswind
+  // round 10: a static mid platform wedges chest-to-chest shoves).
+  const mid: MapPlatform = {
+    id: 'gen-mid',
+    x: 640,
+    y: 440,
+    w: 480,
+    h: 28,
+    angle: 0,
+    material: 'standard',
+    active: true,
+    moveAxis: 'y',
+    moveRange: 20,
+    moveSpeed: 0.8,
+    tag: 'gen-mid',
+  };
+  ctx.platforms.push(mid);
+  const highL: MapPlatform = withWingParams({
+    id: 'gen-high-l',
+    x: lowX,
+    y: 345,
+    w: 320,
+    h: 28,
+    angle: 0,
+    material: ctx.wingMaterial,
+    active: true,
+  });
+  ctx.platforms.push(highL, mirrorPlatform(highL));
+  // Recovery strip + rescue jet: copied from Crosswind Flats (the jet
+  // is wider than the strip so bots rise around its edges, never pinned
+  // under it — The Lift round 3).
+  ctx.platforms.push({
+    id: 'gen-strip',
+    x: 640,
+    y: 570,
+    w: 480,
+    h: 20,
+    angle: 0,
+    material: 'super_bounce',
+    bounciness: 1.15,
+    active: true,
+  });
+  ctx.zones.push(
+    {
+      id: 'gen-lane-low',
+      type: 'wind',
+      x: 640,
+      y: 525,
+      w: 1000,
+      h: 60,
+      fx: -240,
+      fy: 0,
+      strength: 1,
+      active: true,
+      tag: 'low-lane',
+    },
+    {
+      id: 'gen-lane-high',
+      type: 'wind',
+      x: 640,
+      y: 315,
+      w: 1000,
+      h: 80,
+      fx: 360,
+      fy: 0,
+      strength: 1,
+      active: true,
+      tag: 'high-lane',
+    },
+    {
+      id: 'gen-jet',
+      type: 'wind',
+      x: 640,
+      y: 660,
+      w: 1000,
+      h: 120,
+      fx: 0,
+      fy: -1400,
+      strength: 1,
+      active: true,
+      tag: 'recovery-lift',
+    },
+  );
+  const s1 = spawnAbove(lowL, 0, 1, 's1');
+  const s3: MapSpawn = { id: 's3', x: 560, y: platformTop(mid) - 60, team: 1 };
+  ctx.spawns.push(s1, mirrorSpawn(s1, 's2', 2), s3, mirrorSpawn(s3, 's4', 2));
+  ctx.objectives.push({ type: 'koth_hill', x: 640, y: 375, radius: 85 });
+}
+
+function buildTower(ctx: BuildCtx): void {
+  const { rng } = ctx;
+  // Split floor with a centre gap; the rescue jet sits UNDER THE GAP
+  // (The Lift round 3: a jet under a solid platform pins bots to its
+  // underside, stuck 65).
+  const floorL: MapPlatform = {
+    id: 'gen-floor-l',
+    x: 480 + (rng() - 0.5) * 20,
+    y: 565,
+    w: 160,
+    h: 28,
+    angle: 0,
+    material: 'standard',
+    active: true,
+  };
+  ctx.platforms.push(floorL, mirrorPlatform(floorL));
+  // Counter-phased lifts: the archetype's signature. Anti-phase is a
+  // deliberate, harness-checked asymmetry (see the module header).
+  const liftL: MapPlatform = {
+    id: 'gen-lift-l',
+    x: 420 + (rng() - 0.5) * 20,
+    y: 340 + (rng() - 0.5) * 30,
+    w: 150,
+    h: 22,
+    angle: 0,
+    material: 'standard',
+    active: true,
+    moveAxis: 'y',
+    moveRange: 120,
+    moveSpeed: 0.8,
+  };
+  const liftR: MapPlatform = { ...mirrorPlatform(liftL), moveSpeed: -0.8 };
+  ctx.platforms.push(liftL, liftR);
+  // Ledges are mirrored (The Lift staggers them; stagger is a
+  // casual-pool spice — ranked wants mirror).
+  const ledgeL: MapPlatform = withWingParams({
+    id: 'gen-ledge-l',
+    x: 270,
+    y: 350 + (rng() - 0.5) * 20,
+    w: 160,
+    h: 20,
+    angle: 0,
+    material: ctx.wingMaterial,
+    active: true,
+  });
+  ctx.platforms.push(ledgeL, mirrorPlatform(ledgeL));
+  ctx.platforms.push({
+    id: 'gen-top',
+    x: 640,
+    y: 140,
+    w: 200,
+    h: 20,
+    angle: 0,
+    material: 'standard',
+    active: true,
+    tag: 'lift-top',
+  });
+  ctx.zones.push(
+    {
+      id: 'gen-updraft',
+      type: 'wind',
+      x: 640,
+      y: 410,
+      w: 260,
+      h: 340,
+      fx: 0,
+      fy: -460,
+      strength: 1,
+      active: true,
+      tag: 'shaft-lift',
+    },
+    {
+      id: 'gen-rescue',
+      type: 'wind',
+      x: 640,
+      y: 665,
+      w: 160,
+      h: 110,
+      fx: 0,
+      fy: -1400,
+      strength: 1,
+      active: true,
+      tag: 'rescue-jet',
+    },
+  );
+  const s1 = spawnAbove(floorL, 40, 1, 's1');
+  const s3 = spawnAbove(ledgeL, 0, 1, 's3');
+  ctx.spawns.push(s1, mirrorSpawn(s1, 's2', 2), s3, mirrorSpawn(s3, 's4', 2));
+  ctx.objectives.push({ type: 'koth_hill', x: 640, y: 90, radius: 80 });
+}
+
+function buildPinball(ctx: BuildCtx): void {
+  const { rng } = ctx;
+  const floor: MapPlatform = {
+    id: 'gen-floor',
+    x: 640,
+    y: 560 + (rng() - 0.5) * 10,
+    w: 700,
+    h: 28,
+    angle: 0,
+    material: 'bouncy',
+    bounciness: 1.15,
+    active: true,
+  };
+  ctx.platforms.push(floor);
+  const wallL: MapPlatform = {
+    id: 'gen-wall-l',
+    x: 215 + (rng() - 0.5) * 20,
+    y: 410,
+    w: 200,
+    h: 22,
+    angle: 0.5,
+    material: 'bouncy',
+    active: true,
+  };
+  ctx.platforms.push(wallL, mirrorPlatform(wallL));
+  const upperL: MapPlatform = {
+    id: 'gen-upper-l',
+    x: 330 + (rng() - 0.5) * 20,
+    y: 240,
+    w: 180,
+    h: 20,
+    angle: 0.35,
+    material: 'bouncy',
+    active: true,
+  };
+  ctx.platforms.push(upperL, mirrorPlatform(upperL));
+  ctx.platforms.push({
+    id: 'gen-crown',
+    x: 640,
+    y: 130,
+    w: 180,
+    h: 20,
+    angle: 0,
+    material: 'bouncy',
+    active: true,
+    tag: 'gen-crown',
+  });
+  // Eight bumpers, two explosive under advanced physics — copied from
+  // Pinball Cathedral (impulses raised in gate round 4 to end the
+  // 100 s grind; the last nudge on duration + first-stock-loser).
+  // Paired bumpers are jittered ONCE and mirrored, so the pair stays
+  // mirror-symmetric; centreline bumpers stand alone.
+  const centreBumpers: Array<[number, number, number, number]> = [
+    [640, 440, 22, 520],
+    [640, 200, 22, 540],
+  ];
+  centreBumpers.forEach(([x, y, radius, impulse], i) => {
+    // Centreline bumpers jitter in y only: an x jitter would push them
+    // off the centreline, where the symmetry check rightly demands a
+    // mirrored twin that does not exist.
+    ctx.bumpers.push({
+      id: `gen-bmp-c${i + 1}`,
+      x,
+      y: y + (rng() - 0.5) * 24,
+      radius,
+      impulse: Math.round(jitter(rng, impulse, 0.1)),
+      explosive: false,
+      cooldown: 0.4,
+    });
+  });
+  const pairBumpers: Array<[number, number, number, number, boolean]> = [
+    [480, 370, 20, 500, false],
+    [380, 510, 20, 500, false],
+    [500, 240, 20, 520, true],
+  ];
+  pairBumpers.forEach(([x, y, radius, impulse, explosive], i) => {
+    const isExpl = explosive && ctx.advancedPhysics;
+    const left: MapBumper = {
+      id: `gen-bmp-${i + 1}-l`,
+      x: x + (rng() - 0.5) * 24,
+      y: y + (rng() - 0.5) * 24,
+      radius,
+      impulse: Math.round(jitter(rng, impulse, 0.1)),
+      explosive: isExpl,
+      cooldown: isExpl ? 3.5 : 0.4,
+    };
+    ctx.bumpers.push(left, mirrorBumper(left));
+  });
+  const jetL: MapZone = {
+    id: 'gen-jet-l',
+    type: 'wind',
+    x: 200,
+    y: 650,
+    w: 180,
+    h: 140,
+    fx: 0,
+    fy: -2000,
+    strength: 1,
+    active: true,
+    tag: 'save-l',
+  };
+  ctx.zones.push(jetL, mirrorZone(jetL));
+  ctx.spawns.push(
+    { id: 's1', x: 470, y: 485, team: 1 },
+    { id: 's2', x: 810, y: 485, team: 2 },
+    { id: 's3', x: 330, y: 175, team: 1 },
+    { id: 's4', x: 950, y: 175, team: 2 },
+  );
+  ctx.objectives.push({ type: 'koth_hill', x: 640, y: 340, radius: 85 });
+  ctx.physicsOverrides = { sv_bounce: 1.05, sv_fastfall_multiplier: 2.0 };
+}
+
+function buildPit(ctx: BuildCtx): void {
+  const rimL: MapPlatform = {
+    id: 'gen-rim-l',
+    x: 250,
+    y: 380,
+    w: 260,
+    h: 28,
+    angle: 0,
+    material: 'standard',
+    active: true,
+  };
+  ctx.platforms.push(rimL, mirrorPlatform(rimL));
+  // Well floor: super-bounce, so falling in launches you back out.
+  // Walls are STANDARD, not sticky — sticky glues bots mid-air
+  // (The Pit gate round 2).
+  ctx.platforms.push({
+    id: 'gen-well',
+    x: 640,
+    y: 560,
+    w: 260,
+    h: 24,
+    angle: 0,
+    material: 'super_bounce',
+    bounciness: 1.15,
+    active: true,
+  });
+  const wallL: MapPlatform = {
+    id: 'gen-wall-l',
+    x: 392,
+    y: 535,
+    w: 24,
+    h: 170,
+    angle: 0,
+    material: 'standard',
+    active: true,
+  };
+  ctx.platforms.push(wallL, mirrorPlatform(wallL));
+  ctx.platforms.push({
+    id: 'gen-cover',
+    x: 640,
+    y: 380,
+    w: 260,
+    h: 22,
+    angle: 0,
+    material: 'breakable',
+    breakableHp: 60,
+    active: true,
+    tag: 'pit-cover',
+  });
+  ctx.zones.push({
+    id: 'gen-rescue',
+    type: 'wind',
+    x: 640,
+    y: 680,
+    w: 460,
+    h: 80,
+    fx: 0,
+    fy: -1400,
+    strength: 1,
+    active: true,
+    tag: 'well-rescue',
+  });
+  const s1 = spawnAbove(rimL, 0, 1, 's1');
+  const s3 = spawnAbove(rimL, 90, 1, 's3');
+  ctx.spawns.push(s1, mirrorSpawn(s1, 's2', 2), s3, mirrorSpawn(s3, 's4', 2));
+  // The hill sits at the bottom of the pit: holding it means standing
+  // in the worst place on the map, bouncing.
+  ctx.objectives.push({ type: 'koth_hill', x: 640, y: 575, radius: 80 });
+}
+
+function buildTerraces(ctx: BuildCtx): void {
+  const { rng } = ctx;
+  // Terraces + pyramid bob in phase (range 15) — the proven wedge fix
+  // (Pipeworks round 14: static terrace pockets wedged chest-to-chest).
+  // Pipes are SHORT standard pillars with bouncy tops: the 300 px
+  // sticky pipes blocked the only route (Pipeworks proof run, stuck 3248).
+  const terL: MapPlatform = {
+    id: 'gen-ter-l',
+    x: 170,
+    y: 580,
+    w: 320,
+    h: 28,
+    angle: 0,
+    material: 'standard',
+    active: true,
+    moveAxis: 'y',
+    moveRange: 15,
+    moveSpeed: 0.8,
+  };
+  ctx.platforms.push(terL, mirrorPlatform(terL));
+  ctx.platforms.push({
+    id: 'gen-pyr',
+    x: 640,
+    y: 480,
+    w: 320,
+    h: 28,
+    angle: 0,
+    material: 'standard',
+    active: true,
+    moveAxis: 'y',
+    moveRange: 15,
+    moveSpeed: 0.8,
+  });
+  const pipeL: MapPlatform = {
+    id: 'gen-pipe-l',
+    x: 360,
+    y: 550,
+    w: 80,
+    h: 90,
+    angle: 0,
+    material: 'bouncy',
+    bounciness: 1.3,
+    active: true,
+    tag: 'gen-pipe',
+  };
+  ctx.platforms.push(pipeL, mirrorPlatform(pipeL));
+  const crateL: MapPlatform = {
+    id: 'gen-crate-l',
+    x: 240 + (rng() - 0.5) * 20,
+    y: 553,
+    w: 130,
+    h: 26,
+    angle: 0,
+    material: 'breakable',
+    breakableHp: 75,
+    active: true,
+    moveAxis: 'y',
+    moveRange: 15,
+    moveSpeed: 0.8,
+    tag: 'gen-crate',
+  };
+  ctx.platforms.push(crateL, mirrorPlatform(crateL));
+  ctx.zones.push(
+    {
+      id: 'gen-drift',
+      type: 'wind',
+      x: 640,
+      y: 320,
+      w: 760,
+      h: 120,
+      fx: 220,
+      fy: 0,
+      strength: 1,
+      active: true,
+      tag: 'cloud-drift',
+    },
+    {
+      id: 'gen-jet',
+      type: 'wind',
+      x: 640,
+      y: 685,
+      w: 420,
+      h: 70,
+      fx: 0,
+      fy: -1200,
+      strength: 1,
+      active: true,
+      tag: 'under-lift',
+    },
+  );
+  const s1 = spawnAbove(terL, 10, 1, 's1');
+  const s3: MapSpawn = { id: 's3', x: 540, y: 480 - 14 - 60, team: 1 };
+  ctx.spawns.push(s1, mirrorSpawn(s1, 's2', 2), s3, mirrorSpawn(s3, 's4', 2));
+  ctx.objectives.push({ type: 'koth_hill', x: 640, y: 400, radius: 45 });
+}
+
+// ---------------------------------------------------------------------------
+// Archetype library
+// ---------------------------------------------------------------------------
+
+export const ARCHETYPES: ArchetypeDef[] = [
+  {
+    id: 'duel-floor',
+    name: 'Duel Floor',
+    seededFrom: 'Breaker Yard + Glacier Spire',
+    primaryGimmick: 'breakable centre bridge',
+    signatureMaterials: ['breakable'],
+    defaultTheme: 'forge',
+    themes: ['forge', 'slate', 'glacier'],
+    supportedModes: ['classic', 'koth'],
+    bumperSpot: { x: 640, y: 330 },
+    jointSpot: { x: 640, y: 345 },
+    secondaries: ['bumper', 'joint', 'magnet', 'updrafts'],
+    triggers: ['break-surge', 'gate-switch', 'timer-wind'],
+    toggleTargetTag: 'gen-bridge',
+    breakableTag: 'gen-bridge',
+    ctfFlag: { x: 640, y: 400 },
+    ctfGoals: { x: 300, y: 490 },
+    build: buildDuelFloor,
+  },
+  {
+    id: 'air-lanes',
+    name: 'Air Lanes',
+    seededFrom: 'Crosswind Flats',
+    primaryGimmick: 'alternating wind lanes',
+    signatureMaterials: ['super_bounce'],
+    defaultTheme: 'mesa',
+    themes: ['mesa', 'glacier', 'sky'],
+    supportedModes: ['classic', 'koth'],
+    bumperSpot: { x: 640, y: 220 },
+    jointSpot: { x: 640, y: 180 },
+    // No 'updrafts': 3 zones base already fills the budget (MAX_ZONES).
+    secondaries: ['bumper', 'joint'],
+    triggers: ['timer-wind', 'gate-switch'],
+    flippableWindTag: 'low-lane',
+    toggleTargetTag: 'gen-mid',
+    ctfFlag: { x: 640, y: 400 },
+    ctfGoals: { x: 300, y: 490 },
+    build: buildAirLanes,
+  },
+  {
+    id: 'tower',
+    name: 'Tower',
+    seededFrom: 'The Lift',
+    primaryGimmick: 'counter-phased lifts',
+    signatureMaterials: [],
+    defaultTheme: 'forge',
+    themes: ['forge', 'reactor', 'slate'],
+    supportedModes: ['classic', 'survival'],
+    bumperSpot: { x: 640, y: 240 },
+    jointSpot: { x: 640, y: 230 },
+    // No 'updrafts': the shaft updraft is already the archetype's field,
+    // and 2 base zones + 2 more break MAX_ZONES.
+    secondaries: ['bumper', 'joint', 'magnet'],
+    triggers: ['timer-wind', 'gate-switch'],
+    flippableWindTag: 'shaft-lift',
+    toggleTargetTag: 'lift-top',
+    ctfFlag: { x: 640, y: 400 },
+    ctfGoals: { x: 480, y: 490 },
+    build: buildTower,
+  },
+  {
+    id: 'pinball',
+    name: 'Pinball',
+    seededFrom: 'Pinball Cathedral',
+    primaryGimmick: 'bumper bowl',
+    signatureMaterials: ['bouncy'],
+    defaultTheme: 'reactor',
+    themes: ['reactor', 'forge'],
+    supportedModes: ['arcade', 'classic'],
+    bumperSpot: { x: 640, y: 300 },
+    jointSpot: { x: 640, y: 200 },
+    secondaries: ['magnet'],
+    triggers: ['detonate', 'gate-switch', 'timer-wind'],
+    toggleTargetTag: 'gen-crown',
+    ctfFlag: { x: 640, y: 400 },
+    ctfGoals: { x: 300, y: 485 },
+    build: buildPinball,
+  },
+  {
+    id: 'pit',
+    name: 'Pit',
+    seededFrom: 'The Pit',
+    primaryGimmick: 'pit + bounce floor',
+    signatureMaterials: ['super_bounce'],
+    defaultTheme: 'forge',
+    themes: ['forge', 'slate'],
+    supportedModes: ['classic', 'koth'],
+    bumperSpot: { x: 640, y: 240 },
+    jointSpot: { x: 640, y: 220 },
+    secondaries: ['bumper', 'joint', 'magnet'],
+    triggers: ['break-surge', 'gate-switch', 'timer-wind'],
+    toggleTargetTag: 'pit-cover',
+    breakableTag: 'pit-cover',
+    ctfFlag: { x: 640, y: 500 },
+    ctfGoals: { x: 250, y: 320 },
+    build: buildPit,
+  },
+  {
+    id: 'terraces',
+    name: 'Terraces',
+    seededFrom: 'Pipeworks',
+    primaryGimmick: 'pipe bridges + pyramid',
+    signatureMaterials: ['bouncy', 'breakable'],
+    defaultTheme: 'sky',
+    themes: ['sky', 'mesa', 'forge'],
+    supportedModes: ['classic', 'koth'],
+    bumperSpot: { x: 640, y: 300 },
+    jointSpot: { x: 640, y: 240 },
+    secondaries: ['bumper', 'joint'],
+    triggers: ['timer-wind', 'break-surge'],
+    flippableWindTag: 'cloud-drift',
+    breakableTag: 'gen-crate',
+    ctfFlag: { x: 640, y: 400 },
+    ctfGoals: { x: 170, y: 505 },
+    build: buildTerraces,
+  },
+];
+
+const ARCHETYPE_BY_ID: Record<string, ArchetypeDef> = Object.fromEntries(
+  ARCHETYPES.map((a) => [a.id, a]),
+);
+
+/** Materials a map of this archetype + theme may use: theme set + signature. */
+export function allowedMaterialsFor(
+  def: ArchetypeDef,
+  theme: GeneratorTheme,
+): SurfaceMaterial[] {
+  return [...new Set([...theme.materials, ...def.signatureMaterials])];
+}
+
+export function listArchetypes(): Array<{
+  id: GeneratorArchetypeId;
+  name: string;
+  seededFrom: string;
+  primaryGimmick: string;
+  defaultTheme: string;
+  themes: string[];
+}> {
+  return ARCHETYPES.map((a) => ({
+    id: a.id,
+    name: a.name,
+    seededFrom: a.seededFrom,
+    primaryGimmick: a.primaryGimmick,
+    defaultTheme: a.defaultTheme,
+    themes: [...a.themes],
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Generation entry points
+// ---------------------------------------------------------------------------
+
+export interface GeneratorOptions {
+  archetype?: GeneratorArchetypeId;
+  theme?: string;
+  pool?: ArenaMap['pool'];
+  mode?: GameMode;
+  advancedPhysics?: boolean;
+  /** Force a secondary system ('none' = no secondary). Default: seeded pick. */
+  secondary?: SecondaryId | 'none';
+  /** Force a trigger ('none' = no trigger). Default: seeded pick. */
+  trigger?: TriggerId | 'none';
+}
+
+export interface GeneratedCandidate {
+  map: ArenaMap;
+  meta: {
+    seed: string;
+    archetype: GeneratorArchetypeId;
+    theme: string;
+    primaryGimmick: string;
+    secondary: SecondaryId | null;
+    trigger: TriggerId | null;
+    /** Attempts spent (1 = first build validated clean). */
+    attempts: number;
+  };
+}
+
+function buildOnce(
+  seed: string,
+  attemptSeed: string,
+  options: GeneratorOptions,
+): GeneratedCandidate {
+  const rng = createRng(attemptSeed);
+  const mode = options.mode ?? 'classic';
+  const pool = options.pool ?? 'daily';
+  const advancedPhysics = options.advancedPhysics ?? false;
+  const def = options.archetype
+    ? ARCHETYPE_BY_ID[options.archetype]
+    : ARCHETYPES[Math.floor(rng() * ARCHETYPES.length)];
+  const theme = options.theme
+    ? (THEME_BY_ID[options.theme] ?? THEME_BY_ID[def.defaultTheme])
+    : pick(
+        rng,
+        def.themes.map((id) => THEME_BY_ID[id]),
+      );
+  const ctx: BuildCtx = {
+    rng,
+    seed,
+    def,
+    theme,
+    mode,
+    advancedPhysics,
+    pool,
+    wingMaterial: pick(rng, theme.wings),
+    platforms: [],
+    zones: [],
+    joints: [],
+    bumpers: [],
+    triggers: [],
+    spawns: [],
+    objectives: [],
+  };
+  def.build(ctx);
+
+  // Secondary system: exactly one at most (gimmick budget, research P1).
+  const allowedSecondaries = def.secondaries.filter(
+    (id) => !SECONDARIES[id].needsAdvanced || advancedPhysics,
+  );
+  let secondary: SecondaryId | null = null;
+  if (options.secondary === 'none') {
+    secondary = null;
+  } else if (options.secondary) {
+    if (allowedSecondaries.includes(options.secondary)) secondary = options.secondary;
+  } else if (rng() < 0.6 && allowedSecondaries.length > 0) {
+    secondary = pick(rng, allowedSecondaries);
+  }
+  if (secondary) SECONDARIES[secondary].apply(ctx);
+
+  // Trigger: at most one per map; forced options that don't apply are skipped.
+  const applicableTriggers = def.triggers.filter((id) => TRIGGERS[id].isApplicable(ctx));
+  let trigger: TriggerId | null = null;
+  if (options.trigger === 'none') {
+    trigger = null;
+  } else if (options.trigger) {
+    if (applicableTriggers.includes(options.trigger)) trigger = options.trigger;
+  } else if (rng() < 0.7 && applicableTriggers.length > 0) {
+    trigger = pick(rng, applicableTriggers);
+  }
+  if (trigger) TRIGGERS[trigger].apply(ctx);
+
+  if (mode === 'ctf') {
+    ctx.objectives.push(
+      { type: 'ctf_flag', x: def.ctfFlag.x, y: def.ctfFlag.y, radius: 22 },
+      { type: 'ctf_goal_a', x: def.ctfGoals.x, y: def.ctfGoals.y, radius: 42 },
+      { type: 'ctf_goal_b', x: ARENA_W - def.ctfGoals.x, y: def.ctfGoals.y, radius: 42 },
+    );
+  }
+
+  const supportedModes = [...def.supportedModes];
+  if (!supportedModes.includes(mode)) supportedModes.push(mode);
+  const safeSeed = seed.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 48) || 'seed';
+  const map: ArenaMap = {
+    id: `gen2-${def.id}-${safeSeed}`,
+    name: `Generated ${def.name} (${seed})`,
+    author: 'Generator v2',
+    version: '2.0.0',
+    changelog:
+      `Generator v2 · archetype ${def.id} · theme ${theme.id} · ` +
+      `primary: ${def.primaryGimmick} · secondary: ${secondary ?? 'none'} · ` +
+      `trigger: ${trigger ?? 'none'} · seed "${seed}".`,
+    pool,
+    supportedModes,
+    recommendedMode: mode,
+    advancedPhysics,
+    physicsOverrides: ctx.physicsOverrides,
+    bounds: { width: ARENA_W, height: ARENA_H },
+    bgStyle: theme.bgStyle,
+    accent: theme.accent,
+    motif: theme.motif,
+    platforms: ctx.platforms,
+    zones: ctx.zones,
+    joints: ctx.joints,
+    bumpers: ctx.bumpers,
+    triggers: ctx.triggers,
+    spawns: ctx.spawns,
+    objectives: ctx.objectives,
+  };
+  return {
+    map,
+    meta: {
+      seed,
+      archetype: def.id,
+      theme: theme.id,
+      primaryGimmick: def.primaryGimmick,
+      secondary,
+      trigger,
+      attempts: 1,
+    },
+  };
+}
+
+/**
+ * Generate one candidate map. The build is retried (up to 4 attempts,
+ * derived seeds `${seed}#n`) until `validateGeneratedMap` passes; the
+ * retry sequence is itself a function of the seed, so generation stays
+ * deterministic. The best candidate (fewest issues) is returned if no
+ * attempt validates clean.
+ */
+export function generateCandidate(
+  seed: string,
+  options: GeneratorOptions = {},
+): GeneratedCandidate {
+  let best: GeneratedCandidate | null = null;
+  let bestIssues = Number.POSITIVE_INFINITY;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const attemptSeed = attempt === 0 ? seed : `${seed}#${attempt}`;
+    const cand = buildOnce(seed, attemptSeed, options);
+    const issues = validateGeneratedMap(cand.map);
+    cand.meta.attempts = attempt + 1;
+    if (issues.length === 0) return cand;
+    if (issues.length < bestIssues) {
+      best = cand;
+      bestIssues = issues.length;
+    }
+  }
+  return best as GeneratedCandidate;
+}
+
+/** Generate a map (same options as `generateCandidate`, map only). */
+export function generateMapV2(seed: string, options: GeneratorOptions = {}): ArenaMap {
+  return generateCandidate(seed, options).map;
+}
+
+// ---------------------------------------------------------------------------
+// Structural validation — the static half of the §3.3 gate.
+// ---------------------------------------------------------------------------
+
+export interface GeneratedMapIssue {
+  rule: string;
+  detail: string;
+}
+
+const MAX_PLATFORMS = 10;
+const MAX_BUMPERS = 8;
+// 4, not 3: the worst legal combination is a 3-zone archetype + one
+// trigger zone (air-lanes + gate-switch) or 2 zones + magnet + one
+// trigger zone (pinball / tower). Shipped maps top out at 3; 4 is
+// the grammar's ceiling, not a target.
+const MAX_ZONES = 4;
+const MAX_JOINTS = 2;
+const MAX_TRIGGERS = 2;
+
+function dist(ax: number, ay: number, bx: number, by: number): number {
+  return Math.hypot(ax - bx, ay - by);
+}
+
+export function validateGeneratedMap(map: ArenaMap): GeneratedMapIssue[] {
+  const issues: GeneratedMapIssue[] = [];
+  const fail = (rule: string, detail: string) => issues.push({ rule, detail });
+  const { platforms, zones, joints, bumpers, triggers, spawns } = map;
+
+  if (platforms.length > MAX_PLATFORMS)
+    fail('budget', `${platforms.length} platforms (max ${MAX_PLATFORMS})`);
+  if (bumpers.length > MAX_BUMPERS)
+    fail('budget', `${bumpers.length} bumpers (max ${MAX_BUMPERS})`);
+  if (zones.length > MAX_ZONES) fail('budget', `${zones.length} zones (max ${MAX_ZONES})`);
+  if (joints.length > MAX_JOINTS)
+    fail('budget', `${joints.length} joints (max ${MAX_JOINTS})`);
+  if (triggers.length > MAX_TRIGGERS)
+    fail('budget', `${triggers.length} triggers (max ${MAX_TRIGGERS})`);
+
+  if (spawns.length !== 4) fail('spawns', `expected 4 spawns, found ${spawns.length}`);
+  const team1 = spawns.filter((s) => s.team === 1).length;
+  const team2 = spawns.filter((s) => s.team === 2).length;
+  if (team1 !== 2 || team2 !== 2)
+    fail('spawns', `expected 2 spawns per team, found team1=${team1} team2=${team2}`);
+
+  for (const s of spawns) {
+    if (s.x < 20 || s.x > ARENA_W - 20 || s.y < 20 || s.y > ARENA_H - 20)
+      fail('spawns', `spawn ${s.id} out of bounds (${s.x},${s.y})`);
+    for (const p of platforms) {
+      if (Math.abs(s.x - p.x) <= p.w / 2 + 12 && Math.abs(s.y - p.y) <= p.h / 2 + 12)
+        fail('spawns', `spawn ${s.id} inside platform ${p.id}`);
+    }
+    const stands = platforms.some(
+      (p) =>
+        Math.abs(s.x - p.x) <= p.w / 2 + 15 &&
+        platformTop(p) - s.y >= 20 &&
+        platformTop(p) - s.y <= 120,
+    );
+    if (!stands) fail('spawns', `spawn ${s.id} has no platform within 20–120px below it`);
+    for (const z of zones) {
+      // A horizontal lane shoves a freshly spawned bot off its platform
+      // (Crosswind rounds 7–8); updrafts (fx 0) are fine at spawns —
+      // The Lift's own spawns sit inside its shaft updraft.
+      if (z.type === 'wind' && z.fx !== 0) {
+        if (Math.abs(s.x - z.x) <= z.w / 2 && Math.abs(s.y - z.y) <= z.h / 2)
+          fail('spawn-safety', `spawn ${s.id} inside horizontal wind zone ${z.id}`);
+      }
+      if (z.type === 'magnet') {
+        const r = z.radius ?? 200;
+        if (dist(s.x, s.y, z.x, z.y) < r + 25)
+          fail('spawn-safety', `spawn ${s.id} within magnet ${z.id} radius+25`);
+      }
+    }
+    for (const j of joints) {
+      if (dist(s.x, s.y, j.x, j.y) <= j.length + 30)
+        fail('spawn-safety', `spawn ${s.id} inside joint ${j.id} sweep (dist <= length+30)`);
+    }
+    for (const b of bumpers) {
+      const min = b.explosive ? SPAWN_HAZARD_CLEARANCE_PX : SPAWN_BUMPER_CLEARANCE_PX;
+      if (dist(s.x, s.y, b.x, b.y) < min)
+        fail('spawn-safety', `spawn ${s.id} within ${min}px of bumper ${b.id}`);
+    }
+  }
+
+  const lowestTop = Math.max(...platforms.map(platformTop));
+  if (lowestTop > LOWEST_PLATFORM_TOP_MAX_Y)
+    fail(
+      'recovery',
+      `lowest platform top y=${lowestTop} (max ${LOWEST_PLATFORM_TOP_MAX_Y}) — no fall space for recovery`,
+    );
+
+  for (const p of platforms) {
+    if (
+      p.x - p.w / 2 < -20 ||
+      p.x + p.w / 2 > ARENA_W + 20 ||
+      p.y - p.h / 2 < -20 ||
+      p.y + p.h / 2 > ARENA_H + 20
+    )
+      fail('bounds', `platform ${p.id} outside arena`);
+  }
+  for (const z of zones) {
+    if (
+      z.x - z.w / 2 < -20 ||
+      z.x + z.w / 2 > ARENA_W + 20 ||
+      z.y - z.h / 2 < -20 ||
+      z.y + z.h / 2 > ARENA_H + 20
+    )
+      fail('bounds', `zone ${z.id} outside arena`);
+  }
+
+  const platformTags = new Set(
+    platforms.map((p) => p.tag).filter((t): t is string => !!t),
+  );
+  const platformIds = new Set(platforms.map((p) => p.id));
+  const zoneTags = new Set(zones.map((z) => z.tag).filter((t): t is string => !!t));
+  const zoneIds = new Set(zones.map((z) => z.id));
+  for (const t of triggers) {
+    if (t.event !== 'timer') {
+      const sourceOk =
+        platformTags.has(t.sourceTag) ||
+        platformIds.has(t.sourceTag) ||
+        zoneTags.has(t.sourceTag) ||
+        zoneIds.has(t.sourceTag);
+      if (!sourceOk)
+        fail('triggers', `trigger ${t.id} sourceTag "${t.sourceTag}" resolves to nothing`);
+    }
+    if (t.action === 'detonate_bumpers') continue; // falls back to all explosive bumpers by design (physics.ts)
+    let targetOk = false;
+    if (t.action === 'toggle_platform')
+      targetOk = platformTags.has(t.targetTag) || platformIds.has(t.targetTag);
+    if (t.action === 'reverse_wind')
+      targetOk = zones.some(
+        (z) => z.type === 'wind' && (z.tag === t.targetTag || z.id === t.targetTag),
+      );
+    if (t.action === 'pulse_gravity')
+      targetOk = zones.some(
+        (z) => z.type === 'gravity' && (z.tag === t.targetTag || z.id === t.targetTag),
+      );
+    if (!targetOk)
+      fail('triggers', `trigger ${t.id} targetTag "${t.targetTag}" is not a ${t.action} target`);
+  }
+
+  // Mirror symmetry: every off-centre element has a mirrored twin.
+  // Mover phase (sign) is not compared — in-phase and anti-phase pairs
+  // are both symmetric motions; the harness's team-win share is the check.
+  for (const p of platforms) {
+    if (Math.abs(p.x - ARENA_W / 2) <= 5) continue;
+    const twin = platforms.find(
+      (q) =>
+        q !== p &&
+        Math.abs(q.x - (ARENA_W - p.x)) < 1.5 &&
+        Math.abs(q.y - p.y) < 1.5 &&
+        q.w === p.w &&
+        q.h === p.h &&
+        q.material === p.material &&
+        Math.abs(q.angle + p.angle) < 0.02 &&
+        q.moveAxis === p.moveAxis &&
+        q.moveRange === p.moveRange &&
+        Math.abs(Math.abs(q.moveSpeed ?? 0) - Math.abs(p.moveSpeed ?? 0)) < 0.01 &&
+        (q.conveyorSpeed ?? 0) === -(p.conveyorSpeed ?? 0) &&
+        (q.boostImpulse ?? 0) === -(p.boostImpulse ?? 0),
+    );
+    if (!twin) fail('symmetry', `platform ${p.id} has no mirrored twin`);
+  }
+  for (const z of zones) {
+    if (Math.abs(z.x - ARENA_W / 2) <= 5) continue;
+    const twin = zones.find(
+      (q) =>
+        q !== z &&
+        Math.abs(q.x - (ARENA_W - z.x)) < 1.5 &&
+        Math.abs(q.y - z.y) < 1.5 &&
+        q.type === z.type &&
+        q.w === z.w &&
+        q.h === z.h &&
+        q.fx === -z.fx &&
+        q.fy === z.fy,
+    );
+    if (!twin) fail('symmetry', `zone ${z.id} has no mirrored twin`);
+  }
+  for (const b of bumpers) {
+    if (Math.abs(b.x - ARENA_W / 2) <= 5) continue;
+    const twin = bumpers.find(
+      (q) =>
+        q !== b &&
+        Math.abs(q.x - (ARENA_W - b.x)) < 1.5 &&
+        Math.abs(q.y - b.y) < 1.5 &&
+        q.radius === b.radius &&
+        q.impulse === b.impulse &&
+        q.explosive === b.explosive,
+    );
+    if (!twin) fail('symmetry', `bumper ${b.id} has no mirrored twin`);
+  }
+  for (const j of joints) {
+    if (Math.abs(j.x - ARENA_W / 2) <= 5) continue;
+    const twin = joints.find(
+      (q) =>
+        q !== j &&
+        Math.abs(q.x - (ARENA_W - j.x)) < 1.5 &&
+        Math.abs(q.y - j.y) < 1.5 &&
+        q.length === j.length &&
+        Math.abs(q.angularSpeed + j.angularSpeed) < 0.01,
+    );
+    if (!twin) fail('symmetry', `joint ${j.id} has no mirrored twin`);
+  }
+  for (const s of spawns) {
+    if (s.team !== 1) continue;
+    const twin = spawns.find(
+      (q) =>
+        q.team === 2 &&
+        Math.abs(q.x - (ARENA_W - s.x)) < 1.5 &&
+        Math.abs(q.y - s.y) < 1.5,
+    );
+    if (!twin) fail('symmetry', `spawn ${s.id} has no mirrored team-2 twin`);
+  }
+
+  if (map.objectives.length === 0) fail('objectives', 'no objectives');
+
+  return issues;
+}
