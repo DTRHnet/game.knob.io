@@ -4,11 +4,13 @@ Helper board task 223. The §3.1 grammar shipped at 3/9 (see
 docs/generator-v2-2026-12-07.md); this cycle fixes the six failing
 candidates plus the recovery-tools derivation question.
 
-**Result: 3/9 → 6/9 passing** (seedBase 7001, 24 mixed + 40 symmetry
-throughout). Fixed: gen2-g2 (harness), gen2-g6 (tower top), gen2-g9
-(terraces jet). Still failing: gen2-g3 (timeout 33.3%), gen2-g4
-(occupancy gen-high-r 1.3%), gen2-g7 (duration median 61 s). No gate
-was weakened; no threshold changed. No Pack-1 or shipped map data
+**Result: 3/9 → 6/9 passing after rounds 1–3, 6/9 → 7/9 after
+round 4** (seedBase 7001, 24 mixed + 40 symmetry throughout).
+Rounds 1–3 fixed gen2-g2 (harness), gen2-g6 (tower top), gen2-g9
+(terraces jet). Round 4 fixed gen2-g4 (highs widened: gen-high-r
+1.3% → 1.8%). Still failing, each by a single-match margin:
+gen2-g3 (timeout exactly 25.0%, 6/24) and gen2-g7 (stuck 1, at the
+fuse/magnet centre). No gate was weakened; no threshold changed. No Pack-1 or shipped map data
 touched; no live service touched; no push to GitHub (local commit
 only, per standing rules). Trust-ladder wiring (§3.2) not started.
 
@@ -18,20 +20,24 @@ only, per standing rules). Trust-ladder wiring (§3.2) not started.
 |---|---|---|---|
 | gen2-g1 duel-floor · slate · break-surge | PASS | **PASS** | — (identical numbers every round: 27 s, recovery 86/584 raw) |
 | gen2-g2 duel-floor · forge · gate-switch | FAIL recovery 13.6% | **PASS** | — (recovery gate now skipped; raw 79/579 unchanged) |
-| gen2-g3 air-lanes · mesa · bumper · gate-switch | FAIL recovery 10.3% | FAIL | timeout 33.3% (recovery 22.0% ✓, stuck 0 ✓) |
-| gen2-g4 air-lanes · sky · bumper | FAIL recovery 5.3%; occupancy 0.9% | FAIL | occupancy gen-high-r 1.3% (recovery 25.8% ✓, stuck 0 ✓) |
+| gen2-g3 air-lanes · mesa · bumper · gate-switch | FAIL recovery 10.3% | FAIL | timeout 25.0% (6/24; median 44.9 s ✓, recovery 27.4% ✓, stuck 0 ✓) |
+| gen2-g4 air-lanes · sky · bumper | FAIL recovery 5.3%; occupancy 0.9% | **PASS** | — (gen-high-r 1.8%, gen-high-l 2.5%; timeout 20.8%, recovery 27.1%) |
 | gen2-g5 tower · slate | PASS | **PASS** | — (median 39.1 → 48.9 s, still inside 12–60 s) |
 | gen2-g6 tower · slate · timer-wind | FAIL occupancy 1.1% | **PASS** | — (gen-top 1.1% → 2.6%) |
-| gen2-g7 pinball · forge · magnet · detonate | FAIL median 84.2 s; timeout 29.2% | FAIL | median 61 s (timeout 16.7% ✓, recovery 24.0% ✓) |
+| gen2-g7 pinball · forge · magnet · detonate | FAIL median 84.2 s; timeout 29.2% | FAIL | stuck 1 (median 51.5 s ✓, timeout 12.5% ✓, recovery 24.1% ✓, FSL 4/24 ✓) |
 | gen2-g8 pit · slate · gate-switch | PASS | **PASS** | — (identical numbers every round) |
 | gen2-g9 terraces · forge · bumper · break-surge | FAIL median 66 s; timeout 41.7% | **PASS** | — (median 52.9 s, timeout 12.5%, recovery 50.0%) |
 
 Round files: `docs/generator-v2-gatefix-r1-2026-12-07.json` (5/9),
 `docs/generator-v2-gatefix-r2-2026-12-07.json` (6/9),
-`docs/generator-v2-gatefix-r3-2026-12-07.json` (6/9). The canonical
-`docs/generator-v2-gate-2026-12-07.json` now holds the final 6/9
-proof (the 3/9 baseline numbers are in the table above and in
-docs/generator-v2-2026-12-07.md).
+`docs/generator-v2-gatefix-r3-2026-12-07.json` (6/9),
+`docs/generator-v2-gatefix-r4-2026-12-07.json` (1/3 of the failing
+candidates — the first round-4 tweaks),
+`docs/generator-v2-gatefix-r4b-2026-12-07.json` (0/2 — the second
+tweaks). The canonical
+`docs/generator-v2-gate-2026-12-07.json` now holds the final 7/9
+proof (generated 2026-12-07 09:44 UTC; the 3/9 baseline numbers are
+in the table above and in docs/generator-v2-2026-12-07.md).
 
 ## The hasRecoveryTools decision (harness, `src/game/bot-playtest.ts`)
 
@@ -145,61 +151,104 @@ below the line and sticky walls do).
   (see below). **Reverted to the round-2 values (130 / 120)** before
   the final proof; the final g7 numbers are the round-2 numbers.
 
+## Round 4 — 6/9 → 7/9 (one fix, two single-match misses)
+
+- **Air-lanes jet interpolated** (g3 timeout, g4 recovery): y 670,
+  h 100 (spans 620–720, top edge ~598) — the midpoint of the
+  round-1 tall jet (y 660/h 120: recovery 32.2%, timeout 8.3%,
+  stuck 28) and the round-3 short jet (y 680/h 80: recovery 22.0%,
+  timeout 33.3%, stuck 0). First measurement: g3 median 42 → 33 s,
+  timeout 33.3% → 20.8%, recovery 22.0% → 31.2%, occupancy
+  min 2.7% → 4.5% — everything passed except **stuck 2**, both
+  slow bots hovering at the jet's top edge (first incident (120,598)
+  at 16.99 s — top edge minus bot radius, the same hover shape as
+  round 1). The stuck count is a steep function of the top edge
+  (600 → 28, 620 → 2, 640 → 0).
+- **Air-lanes highs widened inward** (g4 occupancy): w 360 → 440
+  (inner edge ~480 → ~520 toward the mid). g4 **PASSES**:
+  gen-high-r 1.26% → 2.2% in the first measurement (gen-high-l
+  3.2%), timeout 12.5% → 0%, recovery 25.8% → 33.6%, spawn
+  safety 7.1% → 5.6%. Four rounds moved gen-high-r 0.9% → 1.0%
+  → 1.1% → 1.3% → 2.2% — the widening, not the
+  height/material/wind, was the driver. The 1.5%-floor gate-scope
+  question for Kev is closed: the perch clears it.
+- **Pinball centre-bumper impulse stronger** (g7 duration): 520/540
+  → 620/640. Median 61 → 42.3 s, timeout 16.7% → 8.3%,
+  recovery 24.0% → 23.2%, occupancy min 4.7% → 5.6% — but
+  **first-stock-loser 2/24 → 0/24**: the harder centre hits
+  snowballed the map (the first player scored on never won).
+  Magnet untouched (130/120).
+- **Second tweaks (one per candidate, as bounded):**
+  - g3 jet stepped 10 px toward the known-clean short jet: y 675 /
+    h 90 (top edge 630). Stuck 2 → 0 ✓, recovery 31.2% →
+    27.4% ✓, median 33 → 44.9 s ✓ — but timeout
+    20.8% → **25.0% (6/24)**, exactly at the <25% line. The
+    top-edge timeout response is ~+12.5 pts per 20 px (600: 8.3%,
+    620: 20.8%, 640: 33.3%); the 630 prediction was ~27%, measured
+    25.0% — the wide highs (mid occupancy 63% → 48% in round
+    4) bought some of it back. One match flips it.
+  - g7 bumpers interpolated to the midpoint 570/590 (520/540:
+    median 61 s, FSL 2/24; 620/640: median 42.3 s, FSL 0/24).
+    Median 42.3 → 51.5 s ✓, FSL 0/24 → 4/24 ✓,
+    recovery 23.2% → 24.1% ✓ — but **stuck 0 → 1**:
+    one bot stalled at (640,257) at 79.89 s, sitting on the fuse
+    (top 279) inside the magnet zone. Non-monotonic in the bumper
+    impulse: stuck 0 at both endpoints (520/540 and 620/640), 1 at
+    the midpoint — a single chaotic trajectory, not a systematic
+    trap.
+- **Shared-builder note:** the air-lanes jet is one builder for g3
+  and g4, so g3's second tweak also moved g4: in the canonical full
+  proof g4 reads median 30.6 s, timeout 20.8%, recovery 27.1%,
+  gen-high-r 1.8% (vs 26.9 s / 0% / 33.6% / 2.2% in the 3-candidate
+  run before the second tweak). g4 still passes, but its margins
+  thinned — any round-5 jet move must re-check g4.
+
 ## Still failing (best numbers + next hypothesis)
 
-- **gen2-g3 — timeout 33.3% (8/24), median 42 s; recovery 22.0%,
-  stuck 0.** The jet-height trade-off: the tall jet (y 660, h 120)
-  gives 32.2% recovery / 8.3% timeout but traps slow bots at its
-  top edge; the short jet (y 680, h 80) clears the trap but matches
-  run long. Next hypothesis: interpolate the jet height (y 670,
-  h 100, top edge ~598) between the two measured points, or a
-  two-stage jet; alternatively check whether the high-lane shrink
-  (round 3) is what lengthened g3's matches by letting high bots camp.
-- **gen2-g4 — occupancy gen-high-r 1.3% (gen-high-l 1.63% passes).**
-  Three rounds moved it 0.9% → 1.0% → 1.1% → 1.3% (lower, wider,
-  super_bounce, wind off the perch). The remaining gap is structural:
-  g3's identical-geometry highs read 2.7–3.3% because its
-  gate-switch toggles the mid off, forcing bots onto the highs as the
-  alternate route; g4's mid never toggles, so the perch is a dead
-  end. Next hypothesis: widen the highs further inward (w 360 → 440)
-  to catch mid traffic, or a design decision — the 1.5% floor may be
-  too strict for a perch platform on a no-trigger air-lanes map
-  (a gate-scope question for Kev, not a gate change here).
-- **gen2-g7 — duration median 61 s (timeout 16.7% ✓, recovery
-  24.0% ✓).** The magnet is non-monotonic: 320 → 200 → 130 cut the
-  median 84.2 → 66.8 → 61.0 s, but 130 → 90 regressed it to 80.7 s —
-  a weak magnet lets bots spread to the bouncy walls/uppers/crown and
-  bounce without engaging, while the field centralises the fight.
-  130 / 120 is the best measured point. Next hypothesis: a different
-  lever — narrower floor (700 → ~640), stronger centre-bumper impulse,
-  or more frequent detonation (fuse HP 75 → lower) — each with a
-  recovery trade-off to watch (24.0% has thin margin); or drop magnet
-  from pinball's secondaries (the journal's alternative).
+- **gen2-g3 — timeout exactly 25.0% (6/24), median 44.9 s;
+  recovery 27.4%, stuck 0.** The jet-height trade-off is now a
+  knife edge: the top edge that clears the stuck trap (630: stuck 0)
+  sits exactly on the timeout line (25.0%), while the edge that
+  clears the timeout (620: 20.8%) traps 2 slow bots. Both metrics
+  are single-match noisy at n=24 (one match = 4.2 pts). Next
+  hypothesis: restore the high lane to its pre-round-3 size (y 315,
+  h 80) — the round-3 shrink may be what lengthened g3's matches
+  by letting high bots camp — as timeout insurance for a jet at
+  630, or test whether the lane alone moves the timeout at the
+  current jet; alternatively a two-stage jet. The g4 margin
+  (timeout 20.8%, high-r 1.8%) constrains any jet move.
+- **gen2-g7 — stuck 1 (median 51.5 s, timeout 12.5%, recovery
+  24.1%).** One bot stalled on the fuse at (640,257) inside the
+  magnet zone — a single-trajectory stall, not a systematic trap
+  (stuck 0 at both neighbouring bumper impulses). Next hypothesis:
+  a different lever for the last stuck — narrower floor (700
+  → ~640) or more frequent detonation (fuse HP 75 → lower)
+  — or check whether the stall is a one-seed artefact with a
+  fresh seedBase (the sim is deterministic per seedBase, so a
+  re-run alone changes nothing). The magnet stays 130/120; the
+  bumper midpoint 570/590 is the best measured point (median
+  51.5 s, FSL 4/24).
 
 ## Verification (final code state)
 
 - Lint: `npx tsc --noEmit` clean, exit 0.
-- Build: `npm run build` (vite) succeeds, 1.19 s.
+- Build: `npm run build` (vite) succeeds, 446 ms.
 - New/changed tests green: `npx tsx --test
   src/game/generator.test.ts src/game/bot-playtest.test.ts` — **25/25
   pass** (15 generator + 10 bot-playtest, incl. 2 new
-  hasRecoveryTools tests). A round-3 jet edit briefly failed 3
-  generator tests (zone outside arena — caught by the validator);
-  fixed to y 680 / h 80 before the proof.
-- Full suite: **270/278 pass** (`npx tsx --test src/game/*.test.ts`).
-  Baseline was 268/276; the +2 are the new tests. The 8 fails are
-  the 7 known pre-existing server-test fails (room-match forgery,
-  F1b matrix, link matrix, leaderboard forgery, staffSkin/tag/
-  staff-name) plus one flaky server test that differs run to run —
-  baseline run: spectator-chat (#261); final run: queue:startBots
-  (#147). Both pass in isolation (spectator-chat 1/1, p3-integration
-  3/3). No new failure caused by this cycle: the diff touches only
-  `src/game/generator.ts`, `src/game/bot-playtest.ts`,
-  `src/game/bot-playtest.test.ts` and the gate JSONs.
-- Final gate proof: **6/9**, seedBase 7001, 24 mixed + 40 symmetry,
+  hasRecoveryTools tests).
+- Full suite: **271/278 pass** (`npx tsx --test src/game/*.test.ts`).
+  The 7 fails are exactly the 7 known pre-existing server-test fails
+  (room-match forgery #130, F1b matrix #153, link matrix #193,
+  leaderboard forgery #204, staffSkin #264, tag #270, staff-name
+  #271); the flaky 8th passed this run (baseline 270/278, this run
+  271/278 — no new failure caused by this cycle: the diff touches
+  only `src/game/generator.ts` plus the gate JSONs and this journal).
+- Final gate proof: **7/9**, seedBase 7001, 24 mixed + 40 symmetry,
   `docs/generator-v2-gate-2026-12-07.json` (generated 2026-12-07
-  09:25 UTC). g1/g2/g5/g6/g8/g9 identical-or-passing across rounds;
-  g1 and g8 byte-identical every round (determinism check).
+  09:44 UTC). g1/g2/g5/g6/g8/g9 identical to the round-3 canonical
+  numbers (determinism check); g3/g7 identical between the r4b
+  2-candidate run and the full proof.
 
 ## Notes
 
@@ -210,7 +259,10 @@ below the line and sticky walls do).
   except air-lanes round 1 (jet + highs address different metrics
   on different components, and the per-metric verdicts keep
   attribution) and round 3 (jet + high-lane, same reasoning).
-  No thresholds were adjusted at any point.
+  Round 4 kept it with one change per candidate, plus one bounded
+  second tweak each for g3 and g7 after the first measurement missed
+  on a new metric; g4 needed no second tweak. No thresholds were
+  adjusted at any point.
 - Not this cycle: trust-ladder wiring (§3.2) — untouched, as
   instructed. No shared physics or bot code touched; every fix is
   inside `generateMapV2` / the archetype grammar or the harness

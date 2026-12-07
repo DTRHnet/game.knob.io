@@ -604,11 +604,16 @@ function buildAirLanes(ctx: BuildCtx): void {
   // theme wing. A breakable high (sky theme) reads ~1% occupancy —
   // bots land once and leave; a bouncy high re-contacts on every
   // rebound (round 2: g4 gen-high-l 1.0% -> must clear 1.5%).
+  // Round 4 widens the highs further inward (w 360 -> 440; inner
+  // edge moves ~480 -> ~520 toward the mid) to catch mid traffic.
+  // Rounds 1-3 moved gen-high-r 0.9% -> 1.0% -> 1.1% -> 1.3%; if
+  // this does not clear 1.5%, stop here - the floor for perch
+  // platforms is then a gate-scope question, not a gate change.
   const highL: MapPlatform = withWingParams({
     id: 'gen-high-l',
     x: lowX,
     y: 385,
-    w: 360,
+    w: 440,
     h: 28,
     angle: 0,
     material: 'super_bounce',
@@ -629,6 +634,19 @@ function buildAirLanes(ctx: BuildCtx): void {
   // restores fy -2000 (round 1's g3: 32.2% recovery, 8.3% timeout).
   // y 680 / h 80, not y 690 / h 120: the validator requires zones
   // inside the arena (bottom 750 would be outside 720).
+  // Round 4 interpolates between the two measured points (tall jet:
+  // 32.2% recovery / 8.3% timeout but traps slow bots at its top
+  // edge; short jet: trap cleared but timeout 33.3%): y 670 / h 100,
+  // spans 620-720, top edge ~598.
+  // Round 4 second tweak: the mid jet re-trapped 2 slow bots
+  // hovering at its top edge (first incident (120,598) - top edge
+  // minus bot radius, the same hover shape as round 1's tall jet).
+  // Step the top edge up 10 px toward the known-clean short jet
+  // (top edge 640, stuck 0): y 675 / h 90, spans 630-720. The
+  // timeout is the risk - the top-edge response is ~+12.5 pts per
+  // 20 px (600: 8.3%, 620: 20.8%, 640: 33.3%), so 630 predicts
+  // ~27%; the wide-highs confound (mid occupancy 63% -> 48% in
+  // round 4) may have bought some of that back.
   ctx.platforms.push({
     id: 'gen-strip',
     x: 640,
@@ -671,9 +689,9 @@ function buildAirLanes(ctx: BuildCtx): void {
       id: 'gen-jet',
       type: 'wind',
       x: 640,
-      y: 680,
+      y: 675,
       w: 1280,
-      h: 80,
+      h: 90,
       fx: 0,
       fy: -2000,
       strength: 1,
@@ -828,11 +846,20 @@ function buildPinball(ctx: BuildCtx): void {
   // Eight bumpers, two explosive under advanced physics — copied from
   // Pinball Cathedral (impulses raised in gate round 4 to end the
   // 100 s grind; the last nudge on duration + first-stock-loser).
+  // Generator v2 gate-fix round 4 (2026-12-07): centre-bumper
+  // impulse 520/540 -> 620/640 - a different lever for g7's
+  // 61 s median, since the magnet is non-monotonic (130/120 is the
+  // best measured point and stays). Watch recovery (24.0% vs the
+  // 20% floor): stronger centre hits must not crater it.
+  // Round 4 second tweak: 620/640 fixed the median (61 -> 42.3 s)
+  // but snowballed the map - first-stock loser 2/24 -> 0/24.
+  // Interpolate to the midpoint 570/590: median should land ~52 s
+  // with the loser able to come back.
   // Paired bumpers are jittered ONCE and mirrored, so the pair stays
   // mirror-symmetric; centreline bumpers stand alone.
   const centreBumpers: Array<[number, number, number, number]> = [
-    [640, 440, 22, 520],
-    [640, 200, 22, 540],
+    [640, 440, 22, 570],
+    [640, 200, 22, 590],
   ];
   centreBumpers.forEach(([x, y, radius, impulse], i) => {
     // Centreline bumpers jitter in y only: an x jitter would push them

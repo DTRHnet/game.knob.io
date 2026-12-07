@@ -1,0 +1,540 @@
+{
+  "generatedAt": "2026-12-07T09:42:28.521Z",
+  "gates": {
+    "durationMedianMinSec": 12,
+    "durationMedianMaxSec": 60,
+    "timeoutRateMax": 0.25,
+    "sub30RateMax": 1,
+    "heatmapMaxCellShare": 0.35,
+    "occupancyMinShare": 0.015,
+    "spawnUnsafeRateMax": 0.08,
+    "recoveryRateMin": 0.2,
+    "symmetryShareMin": 0.3,
+    "symmetryShareMax": 0.7,
+    "symmetryMinMatches": 40,
+    "seatMaxShare": 0.7,
+    "seatMinMatches": 20,
+    "stuckMaxIncidents": 0,
+    "firstStockLoserWinRateMin": 0
+  },
+  "mixed": 24,
+  "symmetry": 40,
+  "seedBase": 7001,
+  "results": [
+    {
+      "archetype": "air-lanes",
+      "seed": "gen2-g3",
+      "advancedPhysics": false,
+      "theme": "mesa",
+      "secondary": "bumper",
+      "trigger": "gate-switch",
+      "valid": true,
+      "validationIssues": [],
+      "report": {
+        "mapId": "gen2-air-lanes-gen2-g3",
+        "mapName": "Generated Air Lanes (gen2-g3)",
+        "generatedAt": "2026-12-07T09:42:15.027Z",
+        "seedBase": 7001,
+        "mixedMatches": 24,
+        "symmetryMatches": 40,
+        "hasRecoveryTools": true,
+        "simSpeed": {
+          "stepsPerSec": 51263,
+          "realtimeFactor": 427.2,
+          "wallMs": 10120,
+          "totalSteps": 518785
+        },
+        "duration": {
+          "medianSec": 44.9,
+          "timeoutRate": 0.25,
+          "sub30Rate": 0.292,
+          "durationsSec": [
+            37.12,
+            25.86,
+            90.2,
+            33.69,
+            44.45,
+            45.29,
+            20.9,
+            18.7,
+            28.43,
+            120,
+            29.15,
+            23.74,
+            22.95,
+            50.63,
+            30.12,
+            120,
+            48.62,
+            33.52,
+            120,
+            120,
+            114.91,
+            120,
+            118.68,
+            120
+          ]
+        },
+        "heatmap": {
+          "totalRingOuts": 652,
+          "maxCellShare": 0.06,
+          "maxCell": "0,99",
+          "topCells": [
+            {
+              "cell": "0,99",
+              "count": 39,
+              "share": 0.0598159509202454
+            },
+            {
+              "cell": "0,68",
+              "count": 28,
+              "share": 0.04294478527607362
+            },
+            {
+              "cell": "0,73",
+              "count": 19,
+              "share": 0.029141104294478526
+            },
+            {
+              "cell": "0,71",
+              "count": 17,
+              "share": 0.02607361963190184
+            },
+            {
+              "cell": "0,69",
+              "count": 16,
+              "share": 0.024539877300613498
+            }
+          ]
+        },
+        "occupancy": {
+          "perPlatform": [
+            {
+              "id": "gen-high-r",
+              "ticks": 6984,
+              "share": 0.03961564205248051
+            },
+            {
+              "id": "gen-high-l",
+              "ticks": 8321,
+              "share": 0.04719956436407365
+            },
+            {
+              "id": "gen-low-r",
+              "ticks": 11322,
+              "share": 0.0642222650799233
+            },
+            {
+              "id": "gen-strip",
+              "ticks": 22058,
+              "share": 0.12512053728430916
+            },
+            {
+              "id": "gen-low-l",
+              "ticks": 29188,
+              "share": 0.16556434138427853
+            },
+            {
+              "id": "gen-mid",
+              "ticks": 98421,
+              "share": 0.5582776498349348
+            }
+          ],
+          "minShare": 0.04,
+          "minPlatformId": "gen-high-r",
+          "unattributedShare": 0.869
+        },
+        "spawnSafety": {
+          "totalSpawns": 728,
+          "unsafeSpawns": 38,
+          "unsafeRate": 0.052
+        },
+        "recovery": {
+          "attempts": 259,
+          "successes": 71,
+          "rate": 0.274
+        },
+        "symmetry": {
+          "matches": 40,
+          "decided": 40,
+          "team1Wins": 18,
+          "team2Wins": 22,
+          "team1Share": 0.45
+        },
+        "unfinished": {
+          "mixed": 0,
+          "symmetry": 0
+        },
+        "seats": {
+          "winsBySeat": [
+            10,
+            9,
+            8,
+            13
+          ],
+          "maxShare": 0.325,
+          "maxSeat": 3
+        },
+        "stuck": {
+          "incidents": 0,
+          "first": null
+        },
+        "firstStockLoser": {
+          "matches": 24,
+          "wins": 4,
+          "rate": 0.167
+        },
+        "verdicts": [
+          {
+            "metric": "duration-median",
+            "status": "pass",
+            "detail": "median match 44.9s",
+            "value": "44.9s",
+            "threshold": "12–60s"
+          },
+          {
+            "metric": "duration-timeout-rate",
+            "status": "fail",
+            "detail": "timeout rate 25.0%",
+            "value": "25.0%",
+            "threshold": "< 25.0%"
+          },
+          {
+            "metric": "duration-sub30-rate",
+            "status": "pass",
+            "detail": "sub-30s wipeout rate 29.2%",
+            "value": "29.2%",
+            "threshold": "< 100.0%"
+          },
+          {
+            "metric": "heatmap",
+            "status": "pass",
+            "detail": "hottest cell 0,99 at 6.0% of 652 ring-outs",
+            "value": "6.0%",
+            "threshold": "no cell > 35.0% unless declared hazard"
+          },
+          {
+            "metric": "occupancy",
+            "status": "pass",
+            "detail": "least-used platform gen-high-r at 4.0% of grounded time",
+            "value": "4.0%",
+            "threshold": "every platform ≥ 1.5% of grounded time"
+          },
+          {
+            "metric": "spawn-safety",
+            "status": "pass",
+            "detail": "38 of 728 spawns rang out within 2s",
+            "value": "5.2%",
+            "threshold": "< 8.0%"
+          },
+          {
+            "metric": "recovery",
+            "status": "pass",
+            "detail": "recovery 71/259 (27.4%)",
+            "value": "27.4%",
+            "threshold": "≥ 20.0%"
+          },
+          {
+            "metric": "symmetry",
+            "status": "pass",
+            "detail": "team 1 won 18/40 same-skill matches (45.0%)",
+            "value": "45.0%",
+            "threshold": "30.0%–70.0%"
+          },
+          {
+            "metric": "seat-advantage",
+            "status": "pass",
+            "detail": "seat 3 won 32.5% of same-skill matches (wins by seat: 10/9/8/13)",
+            "value": "32.5%",
+            "threshold": "no seat > 70.0%"
+          },
+          {
+            "metric": "stuck",
+            "status": "pass",
+            "detail": "no no-progress state over 6s observed",
+            "value": "0",
+            "threshold": "≤ 0 incidents"
+          },
+          {
+            "metric": "match-completion",
+            "status": "pass",
+            "detail": "every mixed match ended inside the clock (hitstop headroom unused)",
+            "value": "0 unfinished",
+            "threshold": "0 unfinished mixed matches"
+          },
+          {
+            "metric": "first-stock-loser",
+            "status": "pass",
+            "detail": "first player scored on won 4/24 matches",
+            "value": "16.7%",
+            "threshold": "win rate > 0.0%"
+          }
+        ],
+        "passed": false
+      }
+    },
+    {
+      "archetype": "pinball",
+      "seed": "gen2-g7",
+      "advancedPhysics": true,
+      "theme": "forge",
+      "secondary": "magnet",
+      "trigger": "detonate",
+      "valid": true,
+      "validationIssues": [],
+      "report": {
+        "mapId": "gen2-pinball-gen2-g7",
+        "mapName": "Generated Pinball (gen2-g7)",
+        "generatedAt": "2026-12-07T09:42:28.521Z",
+        "seedBase": 7001,
+        "mixedMatches": 24,
+        "symmetryMatches": 40,
+        "hasRecoveryTools": true,
+        "simSpeed": {
+          "stepsPerSec": 38993,
+          "realtimeFactor": 324.9,
+          "wallMs": 13489,
+          "totalSteps": 525981
+        },
+        "duration": {
+          "medianSec": 51.5,
+          "timeoutRate": 0.125,
+          "sub30Rate": 0.083,
+          "durationsSec": [
+            53.85,
+            40.52,
+            29.54,
+            64.37,
+            66.26,
+            36.53,
+            120,
+            35.68,
+            45.05,
+            97.93,
+            43.17,
+            59.44,
+            51.03,
+            95.25,
+            41.25,
+            58.27,
+            40.48,
+            27.45,
+            45.62,
+            120,
+            120,
+            44.71,
+            51.96,
+            75.87
+          ]
+        },
+        "heatmap": {
+          "totalRingOuts": 659,
+          "maxCellShare": 0.042,
+          "maxCell": "99,99",
+          "topCells": [
+            {
+              "cell": "99,99",
+              "count": 28,
+              "share": 0.042488619119878605
+            },
+            {
+              "cell": "0,99",
+              "count": 14,
+              "share": 0.021244309559939303
+            },
+            {
+              "cell": "0,0",
+              "count": 13,
+              "share": 0.019726858877086494
+            },
+            {
+              "cell": "99,65",
+              "count": 8,
+              "share": 0.012139605462822459
+            },
+            {
+              "cell": "99,74",
+              "count": 8,
+              "share": 0.012139605462822459
+            }
+          ]
+        },
+        "occupancy": {
+          "perPlatform": [
+            {
+              "id": "gen-crown",
+              "ticks": 4652,
+              "share": 0.05200496350038568
+            },
+            {
+              "id": "gen-fuse",
+              "ticks": 6187,
+              "share": 0.06916481280672532
+            },
+            {
+              "id": "gen-upper-l",
+              "ticks": 11098,
+              "share": 0.12406515153208948
+            },
+            {
+              "id": "gen-upper-r",
+              "ticks": 11699,
+              "share": 0.1307837635406303
+            },
+            {
+              "id": "gen-floor",
+              "ticks": 17916,
+              "share": 0.2002839479950365
+            },
+            {
+              "id": "gen-wall-l",
+              "ticks": 18813,
+              "share": 0.21031156026069556
+            },
+            {
+              "id": "gen-wall-r",
+              "ticks": 19088,
+              "share": 0.2133858003644372
+            }
+          ],
+          "minShare": 0.052,
+          "minPlatformId": "gen-crown",
+          "unattributedShare": 0.939
+        },
+        "spawnSafety": {
+          "totalSpawns": 728,
+          "unsafeSpawns": 16,
+          "unsafeRate": 0.022
+        },
+        "recovery": {
+          "attempts": 299,
+          "successes": 72,
+          "rate": 0.241
+        },
+        "symmetry": {
+          "matches": 40,
+          "decided": 40,
+          "team1Wins": 23,
+          "team2Wins": 17,
+          "team1Share": 0.575
+        },
+        "unfinished": {
+          "mixed": 0,
+          "symmetry": 0
+        },
+        "seats": {
+          "winsBySeat": [
+            12,
+            9,
+            11,
+            8
+          ],
+          "maxShare": 0.3,
+          "maxSeat": 0
+        },
+        "stuck": {
+          "incidents": 1,
+          "first": {
+            "playerId": "bot-2",
+            "seat": 2,
+            "atSec": 79.89,
+            "x": 640,
+            "y": 257
+          }
+        },
+        "firstStockLoser": {
+          "matches": 24,
+          "wins": 4,
+          "rate": 0.167
+        },
+        "verdicts": [
+          {
+            "metric": "duration-median",
+            "status": "pass",
+            "detail": "median match 51.5s",
+            "value": "51.5s",
+            "threshold": "12–60s"
+          },
+          {
+            "metric": "duration-timeout-rate",
+            "status": "pass",
+            "detail": "timeout rate 12.5%",
+            "value": "12.5%",
+            "threshold": "< 25.0%"
+          },
+          {
+            "metric": "duration-sub30-rate",
+            "status": "pass",
+            "detail": "sub-30s wipeout rate 8.3%",
+            "value": "8.3%",
+            "threshold": "< 100.0%"
+          },
+          {
+            "metric": "heatmap",
+            "status": "pass",
+            "detail": "hottest cell 99,99 at 4.2% of 659 ring-outs",
+            "value": "4.2%",
+            "threshold": "no cell > 35.0% unless declared hazard"
+          },
+          {
+            "metric": "occupancy",
+            "status": "pass",
+            "detail": "least-used platform gen-crown at 5.2% of grounded time",
+            "value": "5.2%",
+            "threshold": "every platform ≥ 1.5% of grounded time"
+          },
+          {
+            "metric": "spawn-safety",
+            "status": "pass",
+            "detail": "16 of 728 spawns rang out within 2s",
+            "value": "2.2%",
+            "threshold": "< 8.0%"
+          },
+          {
+            "metric": "recovery",
+            "status": "pass",
+            "detail": "recovery 72/299 (24.1%)",
+            "value": "24.1%",
+            "threshold": "≥ 20.0%"
+          },
+          {
+            "metric": "symmetry",
+            "status": "pass",
+            "detail": "team 1 won 23/40 same-skill matches (57.5%)",
+            "value": "57.5%",
+            "threshold": "30.0%–70.0%"
+          },
+          {
+            "metric": "seat-advantage",
+            "status": "pass",
+            "detail": "seat 0 won 30.0% of same-skill matches (wins by seat: 12/9/11/8)",
+            "value": "30.0%",
+            "threshold": "no seat > 70.0%"
+          },
+          {
+            "metric": "stuck",
+            "status": "fail",
+            "detail": "stuck: 1 no-progress states > 6s, first at seat 2 (640,257) at 79.89s",
+            "value": "1",
+            "threshold": "≤ 0 incidents"
+          },
+          {
+            "metric": "match-completion",
+            "status": "pass",
+            "detail": "every mixed match ended inside the clock (hitstop headroom unused)",
+            "value": "0 unfinished",
+            "threshold": "0 unfinished mixed matches"
+          },
+          {
+            "metric": "first-stock-loser",
+            "status": "pass",
+            "detail": "first player scored on won 4/24 matches",
+            "value": "16.7%",
+            "threshold": "win rate > 0.0%"
+          }
+        ],
+        "passed": false
+      }
+    }
+  ]
+}
