@@ -1,6 +1,6 @@
 import React from 'react';
 import { GameMode, PlayerProfile } from '../game/types';
-import { GOAL_LINE, TOUCH_LEGEND } from '../game/onboarding';
+import { COPYRIGHT_LINE, GOAL_LINE, TOUCH_LEGEND } from '../game/onboarding';
 import { StaffName } from './StaffName';
 import { useMobileControls } from './useMobileControls';
 
@@ -132,11 +132,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Single flat borderless control hint in bottom safe margin */}
-      <div className="relative z-10 px-6 sm:px-12 lg:px-16 pb-5 text-xs text-slate-400 font-mono tracking-tight">
-        {touchClient
-          ? TOUCH_LEGEND
-          : 'WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X Heavy · E Emote'}
+      {/* Single flat borderless control hint in bottom safe margin,
+          with the copyright/contact line under it (Kev, 2026-12-06). */}
+      <div className="relative z-10 px-6 sm:px-12 lg:px-16 pb-5 flex flex-col gap-1.5">
+        <div className="text-xs text-slate-400 font-mono tracking-tight">
+          {touchClient
+            ? TOUCH_LEGEND
+            : 'WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X Heavy · E Emote'}
+        </div>
+        <div data-testid="copyright-line" className="text-[11px] text-slate-500">
+          {COPYRIGHT_LINE}
+        </div>
       </div>
     </div>
   );

@@ -30,6 +30,15 @@ export const OBJECTIVE_STRIP_TEXT =
 export const TOUCH_LEGEND =
   'Left stick: spin · Right stick: jump · Tap a stick: Heavy';
 
+/**
+ * Copyright/contact line (Kev, chat 2026-12-06 23:34 EST): baked
+ * into the title-screen footer and the portal build. The wording
+ * is Kev's, set in standard form (© + year + owner + rights +
+ * contact). Kept here so components and tests share one source.
+ */
+export const COPYRIGHT_LINE =
+  'Knob.io © 2026 Leverine — All rights reserved · games@leverine.com';
+
 /** How long the objective strip stays up without a first KO. */
 export const OBJECTIVE_STRIP_MS = 6000;
 

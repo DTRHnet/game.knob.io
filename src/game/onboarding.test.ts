@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  COPYRIGHT_LINE,
   GOAL_LINE,
   OBJECTIVE_STRIP_MS,
   OBJECTIVE_STRIP_TEXT,
@@ -43,6 +44,13 @@ test('copy matches the audit wording exactly', () => {
     'Left stick: spin · Right stick: jump · Tap a stick: Heavy'
   );
   assert.equal(OBJECTIVE_STRIP_MS, 6000);
+});
+
+test('copyright line matches the approved wording exactly', () => {
+  assert.equal(
+    COPYRIGHT_LINE,
+    'Knob.io © 2026 Leverine — All rights reserved · games@leverine.com'
+  );
 });
 
 test('a fresh handle has the strip pending', () => {
