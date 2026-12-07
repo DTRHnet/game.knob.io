@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   PERSONAL_COLORS,
+  nameRequiresClaim,
+  stripZeroWidth,
   suggestName,
   validatePlayerName,
 } from '../game/names';
@@ -32,9 +34,22 @@ export const PickSheet: React.FC<{
   const [busy, setBusy] = useState(false);
 
   const localVerdict = validatePlayerName(name);
+  // A tagged name can only ever be used claimed (design A.1):
+  // the claim toggle is forced on for one, and the local
+  // verdict must not hard-block the tag — the staff allowlist
+  // is server-side, so only the server can say whether THIS
+  // tagged name is the allowlisted one (F1 staff fix,
+  // 2026-12-07).
+  const tagged = nameRequiresClaim(name);
+  const effectiveClaim = claim || tagged;
 
   const handlePlay = async () => {
-    if (!localVerdict.ok) {
+    // A 'staff' verdict is not a local block: the submission
+    // claims the name (tagged names are always claimed) and
+    // the server's answer — refusal included — is the rule.
+    // Every other local failure (length, blocked word) still
+    // blocks here, where the client check is exact.
+    if (!localVerdict.ok && localVerdict.reason !== 'staff') {
       setError(localVerdict.message);
       return;
     }
@@ -42,9 +57,11 @@ export const PickSheet: React.FC<{
     setError(null);
     try {
       const problem = await onSubmit({
-        name: localVerdict.name,
+        name: localVerdict.ok
+          ? localVerdict.name
+          : stripZeroWidth(name).trim(),
         color,
-        claim,
+        claim: effectiveClaim,
       });
       if (problem) setError(problem);
     } finally {
@@ -102,7 +119,8 @@ export const PickSheet: React.FC<{
         <label className="mt-5 flex cursor-pointer items-start gap-2.5 text-sm text-slate-200">
           <input
             type="checkbox"
-            checked={claim}
+            checked={effectiveClaim}
+            disabled={tagged}
             onChange={(e) => setClaim(e.target.checked)}
             className="mt-0.5 h-4 w-4 accent-[#FF4D3D]"
           />
@@ -118,6 +136,13 @@ export const PickSheet: React.FC<{
           record lasts this session. Until you claim a name, someone
           else can claim it first — and then it&apos;s theirs.
         </p>
+        {tagged && (
+          <p className="mt-2 text-xs leading-relaxed text-slate-300">
+            This name carries the [KNOB] staff tag, so it has to
+            be claimed — the claim is how the game verifies
+            staff, and it is forced on for tagged names.
+          </p>
+        )}
         <p className="mt-2 text-xs leading-relaxed text-slate-400">
           In Team Deathmatch the tip of your weapon wears your
           team&apos;s colour; your knob&apos;s colour is always

@@ -14,6 +14,8 @@ import { mergeClientProfilePost, SERVER_REGION } from './src/game/profile';
 import {
   CLAIMED_NAME_MESSAGE,
   PERSONAL_COLORS,
+  STAFF_NAME_UNCLAIMED_MESSAGE,
+  containsStaffTag,
   displayNameFor,
   findHandleKey,
   isStaffHandle,
@@ -160,6 +162,28 @@ function staffFlagFor(handle: string): boolean {
     Boolean(store.profileSecrets[canon]),
     STAFF_ALLOWLIST
   );
+}
+
+/** Refusal copy when a tagged, allowlisted name is presented
+ *  by someone who does not hold its claim — or when nobody has
+ *  claimed it yet (F1 staff fix, 2026-12-07). The tag is
+ *  reserved for staff and staff is a property of a CLAIMED
+ *  profile, so an unclaimed guest holding the staff name
+ *  would be indistinguishable from staff in the room yet
+ *  unrecognisable as staff on every surface. Returns null
+ *  when the name may proceed: untagged, not allowlisted, or
+ *  claimed (the claimed path separately demands its token at
+ *  the same doors). */
+function unclaimedStaffNameRefusal(handle: string): string | null {
+  const canon = canonicalHandle(handle) ?? handle;
+  if (
+    containsStaffTag(canon) &&
+    STAFF_ALLOWLIST.includes(canon) &&
+    !store.profileSecrets[canon]
+  ) {
+    return STAFF_NAME_UNCLAIMED_MESSAGE;
+  }
+  return null;
 }
 
 /** Verify a presented claim token against a handle's secret. */
@@ -975,6 +999,11 @@ async function startServer() {
       res.status(400).json({ error: CLAIMED_NAME_MESSAGE });
       return;
     }
+    const hostStaffRefusal = unclaimedStaffNameRefusal(hostName);
+    if (hostStaffRefusal) {
+      res.status(403).json({ error: hostStaffRefusal });
+      return;
+    }
     const code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
     const room: LobbyRoomSummary = {
       code,
@@ -1086,6 +1115,13 @@ async function startServer() {
               type: 'lobby:error',
               error: CLAIMED_NAME_MESSAGE,
             })
+          );
+          return;
+        }
+        const joinStaffRefusal = unclaimedStaffNameRefusal(name);
+        if (joinStaffRefusal) {
+          ws.send(
+            JSON.stringify({ type: 'lobby:error', error: joinStaffRefusal })
           );
           return;
         }
@@ -1249,6 +1285,13 @@ async function startServer() {
               type: 'lobby:error',
               error: CLAIMED_NAME_MESSAGE,
             })
+          );
+          return;
+        }
+        const queueStaffRefusal = unclaimedStaffNameRefusal(handle);
+        if (queueStaffRefusal) {
+          ws.send(
+            JSON.stringify({ type: 'lobby:error', error: queueStaffRefusal })
           );
           return;
         }

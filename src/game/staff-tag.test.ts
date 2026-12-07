@@ -13,9 +13,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
 import {
+  CLAIMED_NAME_MESSAGE,
   containsStaffTag,
   isStaffHandle,
+  nameRequiresClaim,
+  STAFF_NAME_UNCLAIMED_MESSAGE,
   STAFF_TAG_MESSAGE,
   validatePlayerName,
 } from './names';
@@ -72,6 +76,23 @@ test('staff requires a claimed profile — guests are never staff', () => {
   assert.equal(isStaffHandle('[KNOB] God', false, ALLOWLIST), false);
   assert.equal(isStaffHandle('Nova', true, ALLOWLIST), false);
   assert.equal(isStaffHandle('[knob] god', true, ALLOWLIST), false);
+});
+
+test('tagged names require a claim; ordinary names do not', () => {
+  // The pick sheet forces its claim toggle from this rule and
+  // defers the allowlist decision to the server — the client
+  // must never hard-block the tag itself (F1 staff fix).
+  for (const tagged of [
+    '[KNOB] God',
+    '[knob] god',
+    '[ KNOB ] Helper',
+    `[${ZW}KNOB] Zeus`,
+  ]) {
+    assert.equal(nameRequiresClaim(tagged), true, tagged);
+  }
+  for (const clean of ['Nova', 'KnobFan', 'Sir Knob', '[KN0B] God', 'KNOB']) {
+    assert.equal(nameRequiresClaim(clean), false, clean);
+  }
 });
 
 // ── Server-level proof: the claim endpoint is the rule ──────────
@@ -214,6 +235,167 @@ test('server: tag claims refused except the exact allowlisted handle', async () 
     const badAgain = await claim('Bad Shit');
     assert.equal(badAgain.status, 400);
   } finally {
+    stopServer(server);
+  }
+});
+
+
+// ── The doors: an unclaimed staff name is refused everywhere ────
+
+interface WsMsg {
+  type: string;
+  [key: string]: unknown;
+}
+
+function wsConnect(): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    ws.once('open', () => resolve(ws));
+    ws.once('error', reject);
+  });
+}
+
+function wsWaitFor(
+  ws: WebSocket,
+  pred: (m: WsMsg) => boolean,
+  timeoutMs = 10000
+): Promise<WsMsg> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error('timed out waiting for WS message')),
+      timeoutMs
+    );
+    const onMsg = (raw: unknown) => {
+      const msg = JSON.parse(String(raw)) as WsMsg;
+      if (pred(msg)) {
+        clearTimeout(timer);
+        ws.off('message', onMsg);
+        resolve(msg);
+      }
+    };
+    ws.on('message', onMsg);
+  });
+}
+
+async function createLobby(
+  host: string,
+  claimToken?: string
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${BASE}/api/lobbies`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      host,
+      name: `${host}'s Room`,
+      ...(claimToken ? { claimToken } : {}),
+    }),
+  });
+  return {
+    status: res.status,
+    body: (await res.json()) as Record<string, unknown>,
+  };
+}
+
+test('server: the staff name cannot be played unclaimed, and is staff once claimed', async () => {
+  const server = await bootServer();
+  const clients: WebSocket[] = [];
+  try {
+    // A room to join, hosted by an ordinary guest.
+    const novaRoom = await createLobby('Nova');
+    assert.equal(novaRoom.status, 200);
+    const code = novaRoom.body.code as string;
+    assert.ok(code);
+
+    // 1 · Lobby join as the unclaimed staff name: refused.
+    const joiner = await wsConnect();
+    clients.push(joiner);
+    joiner.send(
+      JSON.stringify({ type: 'lobby:join', code, name: '[KNOB] God' })
+    );
+    const joinRefusal = await wsWaitFor(
+      joiner,
+      (m) => m.type === 'lobby:error'
+    );
+    assert.equal(joinRefusal.error, STAFF_NAME_UNCLAIMED_MESSAGE);
+
+    // 2 · Queue join as the unclaimed staff name: refused.
+    const queuer = await wsConnect();
+    clients.push(queuer);
+    queuer.send(
+      JSON.stringify({ type: 'queue:join', name: '[KNOB] God', ranked: false })
+    );
+    const queueRefusal = await wsWaitFor(
+      queuer,
+      (m) => m.type === 'lobby:error'
+    );
+    assert.equal(queueRefusal.error, STAFF_NAME_UNCLAIMED_MESSAGE);
+
+    // 3 · Lobby create as the unclaimed staff name: refused.
+    const guestHost = await createLobby('[KNOB] God');
+    assert.equal(guestHost.status, 403);
+    assert.equal(guestHost.body.error, STAFF_NAME_UNCLAIMED_MESSAGE);
+
+    // The remedy the refusals point at: claim the name.
+    const god = await claim('[KNOB] God');
+    assert.equal(god.status, 200);
+    const token = god.body.claimToken as string;
+    assert.ok(token);
+
+    // 4 · Lobby create with the claim token: opens, host is staff.
+    const staffHost = await createLobby('[KNOB] God', token);
+    assert.equal(staffHost.status, 200);
+    const players = staffHost.body.players as {
+      name: string;
+      claimed?: boolean;
+      staff?: boolean;
+    }[];
+    assert.equal(players[0].name, '[KNOB] God');
+    assert.equal(players[0].claimed, true);
+    assert.equal(players[0].staff, true);
+
+    // 5 · Lobby create without the token now meets the claimed
+    // refusal instead — the name is taken, properly.
+    const noToken = await createLobby('[KNOB] God');
+    assert.equal(noToken.status, 400);
+    assert.equal(noToken.body.error, CLAIMED_NAME_MESSAGE);
+
+    // 6 · Lobby join with the token: the joined player carries
+    // the staff flag into the room (and so into chat, whose
+    // author flag is read from the room player).
+    const staffJoiner = await wsConnect();
+    clients.push(staffJoiner);
+    staffJoiner.send(
+      JSON.stringify({
+        type: 'lobby:join',
+        code,
+        name: '[KNOB] God',
+        claimToken: token,
+      })
+    );
+    const state = await wsWaitFor(
+      staffJoiner,
+      (m) => m.type === 'lobby:state'
+    );
+    const room = state.room as {
+      players: { name: string; claimed?: boolean; staff?: boolean }[];
+    };
+    const me = room.players.find((pl) => pl.name === '[KNOB] God');
+    assert.ok(me);
+    assert.equal(me.claimed, true);
+    assert.equal(me.staff, true);
+
+    // 7 · The flag follows the canonical claim under any
+    // casing of the fetch — the claim is the identity, the
+    // casing is just its first-seen display form.
+    for (const variant of ['[knob] god', '[KNOB] GOD']) {
+      const profile = (await (
+        await fetch(`${BASE}/api/profile/${encodeURIComponent(variant)}`)
+      ).json()) as { handle: string; staff?: boolean };
+      assert.equal(profile.handle, '[KNOB] God', variant);
+      assert.equal(profile.staff, true, variant);
+    }
+  } finally {
+    for (const ws of clients) ws.close();
     stopServer(server);
   }
 });

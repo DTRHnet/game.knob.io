@@ -47,6 +47,14 @@ export const PROFANITY_WORDS: string[] = Array.isArray(wordsData)
 export const STAFF_TAG_MESSAGE =
   'That name uses the [KNOB] tag, which is reserved for knob.io staff.';
 
+/** Rejection when an allowlisted staff name is presented by
+ *  someone who has not claimed it (F1 staff fix, 2026-12-07):
+ *  the tag is reserved and staff is a property of a CLAIMED
+ *  profile, so the staff name cannot be played as a guest name
+ *  at all — the claim is the verification. */
+export const STAFF_NAME_UNCLAIMED_MESSAGE =
+  'That name uses the [KNOB] tag, which is reserved for knob.io staff. Staff names have to be claimed before they can be played — if it is yours, claim it from the pick sheet.';
+
 export const BLOCKED_WORD_MESSAGE =
   'That name contains a blocked word — pick another.';
 
@@ -78,6 +86,17 @@ export function staffTagProbe(name: string): string {
  *  under any casing/spacing/zero-width disguise. */
 export function containsStaffTag(name: string): boolean {
   return staffTagProbe(name).includes('[knob]');
+}
+
+/** True when a name can only ever be used claimed: it carries
+ *  the [KNOB] staff tag. The pick sheet forces its claim toggle
+ *  for tagged names and lets the server adjudicate the claim —
+ *  the allowlist lives server-side, so the client must not
+ *  hard-block the tag itself, or even the allowlisted staff
+ *  handle could never be claimed from the sheet (F1 staff fix,
+ *  2026-12-07). */
+export function nameRequiresClaim(name: string): boolean {
+  return containsStaffTag(name);
 }
 
 const LEET_MAP: Record<string, string> = {
