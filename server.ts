@@ -12,6 +12,13 @@ import {
   buildNameToId,
   foldMapStats,
 } from './src/game/mapstats';
+import {
+  aggregateMapRecords,
+  mapBoardSelf,
+  paginateMapBoard,
+  MapBoardCache,
+  MAP_PLACEMENT_MATCHES,
+} from './src/game/mapboard';
 import { RoomMatch } from './src/game/matchroom';
 import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
 import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
@@ -121,6 +128,11 @@ const DB_FILE =
   process.env.KNOB_DB_FILE ||
   path.resolve(process.cwd(), '.knob_ranking.sqlite');
 const rankingDb = new RankingDb(DB_FILE);
+
+// Per-map board memo (F3; CrazyGames spec §3.4): a cache of the pure
+// log derivation in mapboard.ts, invalidated by the log's own
+// high-water mark — never a second source of truth.
+const mapBoardCache = new MapBoardCache();
 
 if (rankingDb.countProfiles() === 0) {
   const legacy = Object.values(store.profiles);
@@ -1283,6 +1295,69 @@ async function startServer() {
         entries: buildWeeklyBoard(matches, weeklyMap.name).map(withStaff),
       },
       self: handle ? summarizeHandle(matches, seasonNow, handle) : null,
+    });
+  });
+
+  // Per-map records board (F3; design §4.6): the same append-only
+  // log, sliced to one map. A match feeds the board when at least two
+  // humans played it (the log records human results only — bots never
+  // get a row); ranked and unranked both count, because this is a
+  // records board, not a rating. Appearing takes a claimed handle
+  // with at least MAP_PLACEMENT_MATCHES qualifying matches on the
+  // map. Public to read, like the headline board.
+  app.get('/api/leaderboard/map/:mapId', (req, res) => {
+    const mapName = buildIdToName(store.maps).get(req.params.mapId);
+    if (!mapName) {
+      res.status(404).json({ error: 'Unknown map' });
+      return;
+    }
+    const matches = rankingDb.listMatches(seasonNow);
+    const claimedHandles = new Set(
+      Object.keys(store.profileSecrets).filter(
+        (h) => (store.profileSecrets[h] ?? []).length > 0
+      )
+    );
+    const board = mapBoardCache.boardFor(
+      matches,
+      seasonNow,
+      mapName,
+      claimedHandles
+    );
+    const withStaff = <T extends { handle: string }>(
+      entry: T
+    ): T & { staff: boolean } => ({
+      ...entry,
+      staff: staffFlagFor(entry.handle),
+    });
+    const limit =
+      typeof req.query.limit === 'string' ? Number(req.query.limit) : null;
+    const offset =
+      typeof req.query.offset === 'string' ? Number(req.query.offset) : null;
+    const page = paginateMapBoard(board, limit, offset);
+    const handle =
+      typeof req.query.handle === 'string' ? req.query.handle : null;
+    let self = null;
+    if (handle) {
+      const raw = mapBoardSelf(
+        board,
+        aggregateMapRecords(matches, seasonNow, mapName),
+        claimedHandles,
+        handle
+      );
+      self = {
+        ...raw,
+        entry: raw.entry ? withStaff(raw.entry) : null,
+        around: raw.around.map(withStaff),
+      };
+    }
+    res.json({
+      season: seasonNow,
+      mapId: req.params.mapId,
+      mapName,
+      placementMatches: MAP_PLACEMENT_MATCHES,
+      total: page.total,
+      entries: page.entries.map(withStaff),
+      self,
     });
   });
 

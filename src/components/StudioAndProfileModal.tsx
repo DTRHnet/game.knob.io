@@ -55,6 +55,62 @@ interface LeaderboardData {
   } | null;
 }
 
+interface MapBoardRow {
+  rank: number;
+  handle: string;
+  staff?: boolean;
+  wins: number;
+  losses: number;
+  matches: number;
+  winRate: number;
+  knockouts: number;
+  falls: number;
+  kd: number;
+}
+
+interface MapBoardData {
+  season: string;
+  mapId: string;
+  mapName: string;
+  placementMatches: number;
+  total: number;
+  entries: MapBoardRow[];
+  self: {
+    claimed: boolean;
+    placed: boolean;
+    matches: number;
+    matchesToPlacement: number;
+    rank: number | null;
+    entry: MapBoardRow | null;
+    around: MapBoardRow[];
+  } | null;
+}
+
+function MapBoardRowView({
+  row,
+  highlight,
+}: {
+  row: MapBoardRow;
+  highlight: boolean;
+}) {
+  return (
+    <div
+      className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${
+        highlight ? 'bg-[#FF4D3D]/15 text-white' : 'text-slate-300'
+      }`}
+    >
+      <span className="w-8 font-bold tabular-nums">#{row.rank}</span>
+      <span className="flex-1 font-semibold truncate">
+        <StaffName name={row.handle} staff={row.staff} />
+      </span>
+      <span className="tabular-nums text-xs text-slate-400">
+        {row.wins}W–{row.losses}L · {Math.round(row.winRate * 100)}% ·{' '}
+        {row.knockouts} KO · {row.falls} falls · {row.kd.toFixed(1)} K/D
+      </span>
+    </div>
+  );
+}
+
 interface StudioAndProfileModalProps {
   initialTab: StudioTab;
   profile: PlayerProfile;
@@ -303,6 +359,19 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
   const [board, setBoard] = useState<LeaderboardData | null>(null);
   const [boardError, setBoardError] = useState<string | null>(null);
 
+  // Per-map boards (F3): one map's records board, derived server-side
+  // from the same match log as the headline boards. The picker covers
+  // every map the client knows — built-ins first, then community maps.
+  const [mapBoard, setMapBoard] = useState<MapBoardData | null>(null);
+  const [mapBoardError, setMapBoardError] = useState<string | null>(null);
+  const [selectedMapId, setSelectedMapId] = useState<string>(
+    BUILTIN_MAPS[0].id
+  );
+  const mapChoices = [
+    ...BUILTIN_MAPS,
+    ...maps.filter((m) => !BUILTIN_MAPS.some((b) => b.id === m.id)),
+  ];
+
   // Server replays (plan §7-P3): recorded by the authoritative sim
   // itself and served from the match store. Summaries load with the
   // tab; a replay's frames load lazily when it is selected.
@@ -344,6 +413,30 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
       cancelled = true;
     };
   }, [tab, profile.handle]);
+
+  useEffect(() => {
+    if (tab !== 'rankings') return;
+    let cancelled = false;
+    setMapBoardError(null);
+    fetch(
+      `/api/leaderboard/map/${encodeURIComponent(
+        selectedMapId
+      )}?handle=${encodeURIComponent(profile.handle)}&limit=50`
+    )
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((data) => {
+        if (!cancelled) setMapBoard(data as MapBoardData);
+      })
+      .catch(() => {
+        if (!cancelled) setMapBoardError('Could not load the per-map board.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, profile.handle, selectedMapId]);
   const replayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const selectedIsServer = serverSummaries.some((sm) => sm.id === selectedReplayId);
@@ -963,6 +1056,127 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+
+              <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <h4 className="text-white font-semibold text-sm">
+                    Per-map boards
+                  </h4>
+                  <p className="text-xs text-slate-400 max-w-xl">
+                    Records, not ratings: ranked and unranked matches with
+                    at least two humans count. Claim your name and finish{' '}
+                    {mapBoard?.placementMatches ?? 10} matches on a map to
+                    appear on its board.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 mb-3">
+                  {mapChoices.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedMapId(m.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-mono font-bold border cursor-pointer ${
+                        selectedMapId === m.id
+                          ? 'bg-amber-400 text-slate-950 border-amber-300'
+                          : 'bg-[#141B29] border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+                {mapBoardError && (
+                  <p className="text-sm text-slate-300">{mapBoardError}</p>
+                )}
+                {!mapBoardError && mapBoard === null ? (
+                  <p className="text-sm text-slate-400">Loading…</p>
+                ) : mapBoard ? (
+                  <>
+                    {mapBoard.self && (
+                      <p className="text-sm text-slate-300 mb-3">
+                        {mapBoard.self.placed && mapBoard.self.entry ? (
+                          <>
+                            You are{' '}
+                            <span className="text-white font-semibold">
+                              #{mapBoard.self.rank}
+                            </span>{' '}
+                            on {mapBoard.mapName} — {mapBoard.self.entry.wins}
+                            W–{mapBoard.self.entry.losses}L over{' '}
+                            {mapBoard.self.matches} qualifying matches.
+                          </>
+                        ) : mapBoard.self.claimed ? (
+                          <>
+                            You have played{' '}
+                            <span className="tabular-nums">
+                              {mapBoard.self.matches}
+                            </span>{' '}
+                            of {mapBoard.placementMatches} qualifying matches
+                            on {mapBoard.mapName} — finish{' '}
+                            {mapBoard.self.matchesToPlacement} more to appear
+                            here.
+                          </>
+                        ) : (
+                          <>
+                            You are playing as a guest — claim your name to
+                            appear on per-map boards. Anyone can view them.
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {mapBoard.entries.length === 0 ? (
+                      <p className="text-sm text-slate-400">
+                        No one has placed on {mapBoard.mapName} yet — be the
+                        first to {mapBoard.placementMatches}.
+                      </p>
+                    ) : (
+                      <div className="space-y-1">
+                        {mapBoard.entries.map((row) => (
+                          <MapBoardRowView
+                            key={row.handle}
+                            row={row}
+                            highlight={row.handle === profile.handle}
+                          />
+                        ))}
+                        {mapBoard.self?.placed &&
+                          mapBoard.self.entry &&
+                          !mapBoard.entries.some(
+                            (e) => e.handle === profile.handle
+                          ) && (
+                            <>
+                              <div className="border-t border-white/10 my-2" />
+                              {mapBoard.self.around
+                                .filter(
+                                  (r) => r.rank < (mapBoard.self?.rank ?? 0)
+                                )
+                                .map((row) => (
+                                  <MapBoardRowView
+                                    key={row.handle}
+                                    row={row}
+                                    highlight={false}
+                                  />
+                                ))}
+                              <MapBoardRowView
+                                row={mapBoard.self.entry}
+                                highlight
+                              />
+                              {mapBoard.self.around
+                                .filter(
+                                  (r) => r.rank > (mapBoard.self?.rank ?? 0)
+                                )
+                                .map((row) => (
+                                  <MapBoardRowView
+                                    key={row.handle}
+                                    row={row}
+                                    highlight={false}
+                                  />
+                                ))}
+                            </>
+                          )}
+                      </div>
+                    )}
+                  </>
+                ) : null}
               </div>
             </div>
           )}
