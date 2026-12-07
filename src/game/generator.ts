@@ -673,12 +673,19 @@ function buildAirLanes(ctx: BuildCtx): void {
       tag: 'low-lane',
     },
     {
+      // Gate-fix round 5 (2026-12-07): high lane restored to its
+      // pre-round-3 size (y 315 / h 80, spans 275-355) as timeout
+      // insurance for the jet at top edge 630. Round 3 shrank it to
+      // y 295 / h 40; the journal hypothesis is the shrink let high
+      // bots camp and lengthened g3's matches. Jet untouched (y 675 /
+      // h 90, top edge 630) - this lever must not re-trap slow bots
+      // at the jet edge, and g4 is the shared-builder re-check.
       id: 'gen-lane-high',
       type: 'wind',
       x: 640,
-      y: 295,
+      y: 315,
       w: 1000,
-      h: 40,
+      h: 80,
       fx: 360,
       fy: 0,
       strength: 1,

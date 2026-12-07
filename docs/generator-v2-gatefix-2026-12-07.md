@@ -5,12 +5,13 @@ docs/generator-v2-2026-12-07.md); this cycle fixes the six failing
 candidates plus the recovery-tools derivation question.
 
 **Result: 3/9 → 6/9 passing after rounds 1–3, 6/9 → 7/9 after
-round 4** (seedBase 7001, 24 mixed + 40 symmetry throughout).
+round 4, 7/9 → 8/9 after round 5** (seedBase 7001, 24 mixed + 40 symmetry throughout).
 Rounds 1–3 fixed gen2-g2 (harness), gen2-g6 (tower top), gen2-g9
 (terraces jet). Round 4 fixed gen2-g4 (highs widened: gen-high-r
-1.3% → 1.8%). Still failing, each by a single-match margin:
-gen2-g3 (timeout exactly 25.0%, 6/24) and gen2-g7 (stuck 1, at the
-fuse/magnet centre). No gate was weakened; no threshold changed. No Pack-1 or shipped map data
+1.3% → 1.8%). Round 5 fixed gen2-g3 (high lane restored: timeout
+25.0% → 20.8%). Still failing: gen2-g7 only (stuck 1, at the
+fuse/magnet centre — a one-seed artefact: stuck 0 at seedBases 8001
+and 9001, geometry left alone). No gate was weakened; no threshold changed. No Pack-1 or shipped map data
 touched; no live service touched; no push to GitHub (local commit
 only, per standing rules). Trust-ladder wiring (§3.2) not started.
 
@@ -20,11 +21,11 @@ only, per standing rules). Trust-ladder wiring (§3.2) not started.
 |---|---|---|---|
 | gen2-g1 duel-floor · slate · break-surge | PASS | **PASS** | — (identical numbers every round: 27 s, recovery 86/584 raw) |
 | gen2-g2 duel-floor · forge · gate-switch | FAIL recovery 13.6% | **PASS** | — (recovery gate now skipped; raw 79/579 unchanged) |
-| gen2-g3 air-lanes · mesa · bumper · gate-switch | FAIL recovery 10.3% | FAIL | timeout 25.0% (6/24; median 44.9 s ✓, recovery 27.4% ✓, stuck 0 ✓) |
-| gen2-g4 air-lanes · sky · bumper | FAIL recovery 5.3%; occupancy 0.9% | **PASS** | — (gen-high-r 1.8%, gen-high-l 2.5%; timeout 20.8%, recovery 27.1%) |
+| gen2-g3 air-lanes · mesa · bumper · gate-switch | FAIL recovery 10.3% | **PASS** | — (median 42.8 s, timeout 20.8%, recovery 28.4%, stuck 0) |
+| gen2-g4 air-lanes · sky · bumper | FAIL recovery 5.3%; occupancy 0.9% | **PASS** | — (gen-high-r 1.9%, gen-high-l 2.5%; timeout 16.7%, recovery 32.3% — improved by the same lane restore) |
 | gen2-g5 tower · slate | PASS | **PASS** | — (median 39.1 → 48.9 s, still inside 12–60 s) |
 | gen2-g6 tower · slate · timer-wind | FAIL occupancy 1.1% | **PASS** | — (gen-top 1.1% → 2.6%) |
-| gen2-g7 pinball · forge · magnet · detonate | FAIL median 84.2 s; timeout 29.2% | FAIL | stuck 1 (median 51.5 s ✓, timeout 12.5% ✓, recovery 24.1% ✓, FSL 4/24 ✓) |
+| gen2-g7 pinball · forge · magnet · detonate | FAIL median 84.2 s; timeout 29.2% | FAIL | stuck 1 (median 51.5 s ✓, timeout 12.5% ✓, recovery 24.1% ✓, FSL 4/24 ✓; stuck 0 at seedBases 8001/9001 — one-seed artefact) |
 | gen2-g8 pit · slate · gate-switch | PASS | **PASS** | — (identical numbers every round) |
 | gen2-g9 terraces · forge · bumper · break-surge | FAIL median 66 s; timeout 41.7% | **PASS** | — (median 52.9 s, timeout 12.5%, recovery 50.0%) |
 
@@ -34,9 +35,14 @@ Round files: `docs/generator-v2-gatefix-r1-2026-12-07.json` (5/9),
 `docs/generator-v2-gatefix-r4-2026-12-07.json` (1/3 of the failing
 candidates — the first round-4 tweaks),
 `docs/generator-v2-gatefix-r4b-2026-12-07.json` (0/2 — the second
-tweaks). The canonical
-`docs/generator-v2-gate-2026-12-07.json` now holds the final 7/9
-proof (generated 2026-12-07 09:44 UTC; the 3/9 baseline numbers are
+tweaks),
+`docs/generator-v2-gatefix-r5-2026-12-07.json` (8/9 — the full
+proof after the round-5 lane restore), plus the fresh-seed g7
+evidence `docs/generator-v2-gatefix-r5-g7-8001.json` (PASS, stuck 0)
+and `docs/generator-v2-gatefix-r5-g7-9001.json` (stuck 0, median
+62.4 s over the 60 s ceiling). The canonical
+`docs/generator-v2-gate-2026-12-07.json` now holds the final 8/9
+proof (generated 2026-12-07 10:15 UTC; the 3/9 baseline numbers are
 in the table above and in docs/generator-v2-2026-12-07.md).
 
 ## The hasRecoveryTools decision (harness, `src/game/bot-playtest.ts`)
@@ -203,58 +209,94 @@ below the line and sticky walls do).
   run before the second tweak). g4 still passes, but its margins
   thinned — any round-5 jet move must re-check g4.
 
+## Round 5 — 7/9 → 8/9 (one fix, one confirmed one-seed artefact)
+
+- **Air-lanes high lane restored** (g3 timeout, g4 re-check): the
+  `gen-lane-high` wind zone back to its pre-round-3 size, y 315 /
+  h 80 (spans 275–355) from y 295 / h 40. The jet is untouched
+  (y 675 / h 90, top edge 630), so the stuck trap the 630 edge
+  cleared stays cleared. g3 **PASSES**: timeout 25.0% (6/24) →
+  **20.8% (5/24)**, median 44.9 → 42.8 s, recovery 27.4% →
+  28.4%, stuck 0, occupancy min gen-high-r 3.9% (gen-high-l 4.3%),
+  spawn safety 5.2% → 6.0% (still < 8%). The round-4 journal
+  hypothesis held: the round-3 shrink had let high bots camp and
+  lengthened matches; restoring the lane bought back a full match
+  of timeout headroom without touching the jet. g4, the
+  shared-builder re-check, did **not** regress — it improved:
+  timeout 20.8% → 16.7%, median 30.6 → 33.3 s, recovery
+  27.1% → 32.3%, gen-high-r 1.8% → 1.9%, gen-high-l 2.5%.
+  The two-stage jet lever was not needed and was not tried.
+- **Pinball stall checked before any fix** (g7 stuck 1): the sim is
+  deterministic per seedBase, so a re-run at 7001 reproduces the
+  stall exactly (confirmed: the full proof below reads the same
+  stuck 1 at (640,257), 79.89 s, with otherwise identical g7
+  numbers). The artefact check therefore ran at fresh seedBases:
+  **8001 → PASS, stuck 0** (median 53.8 s, timeout 8.3%,
+  recovery 23.8%) and **9001 → stuck 0** (median 62.4 s,
+  timeout 16.7%, recovery 25.5%). Two fresh seeds, zero stalls:
+  the 7001 stall is a one-seed artefact, a single chaotic
+  trajectory, not a systematic trap — so per the round-5 brief
+  g7's geometry was left alone (no floor narrowing, no fuse HP
+  change, bumper midpoint 570/590 kept). Note for round 6: the
+  9001 median (62.4 s) crossed the 60 s ceiling, so g7's duration
+  median is itself seed-noisy near the top of the gate; the 7001
+  median (51.5 s) has 8.5 s of headroom. The magnet stays 130/120.
+- No gate threshold changed; no Pack-1 or shipped map data touched.
+
 ## Still failing (best numbers + next hypothesis)
 
-- **gen2-g3 — timeout exactly 25.0% (6/24), median 44.9 s;
-  recovery 27.4%, stuck 0.** The jet-height trade-off is now a
-  knife edge: the top edge that clears the stuck trap (630: stuck 0)
-  sits exactly on the timeout line (25.0%), while the edge that
-  clears the timeout (620: 20.8%) traps 2 slow bots. Both metrics
-  are single-match noisy at n=24 (one match = 4.2 pts). Next
-  hypothesis: restore the high lane to its pre-round-3 size (y 315,
-  h 80) — the round-3 shrink may be what lengthened g3's matches
-  by letting high bots camp — as timeout insurance for a jet at
-  630, or test whether the lane alone moves the timeout at the
-  current jet; alternatively a two-stage jet. The g4 margin
-  (timeout 20.8%, high-r 1.8%) constrains any jet move.
+- **gen2-g3 — now PASSING** (round 5: timeout 20.8%, median
+  42.8 s, recovery 28.4%, stuck 0). No longer failing.
 - **gen2-g7 — stuck 1 (median 51.5 s, timeout 12.5%, recovery
   24.1%).** One bot stalled on the fuse at (640,257) inside the
-  magnet zone — a single-trajectory stall, not a systematic trap
-  (stuck 0 at both neighbouring bumper impulses). Next hypothesis:
-  a different lever for the last stuck — narrower floor (700
-  → ~640) or more frequent detonation (fuse HP 75 → lower)
-  — or check whether the stall is a one-seed artefact with a
-  fresh seedBase (the sim is deterministic per seedBase, so a
-  re-run alone changes nothing). The magnet stays 130/120; the
+  magnet zone at seedBase 7001 — confirmed a one-seed artefact
+  in round 5 (stuck 0 at seedBases 8001 and 9001; stuck 0 at both
+  neighbouring bumper impulses too). Next hypothesis for round 6:
+  decide the policy first, then the lever. Policy options: (a)
+  accept the 7001 stall as seed noise and move on (the gate as
+  written is single-seed, so this needs Kev's call, not a code
+  change); (b) evaluate the gate across two seedBases and require
+  the stall to reproduce (a harness change, not a gate weakening
+  — thresholds stay byte-identical); (c) apply a geometry lever
+  anyway so 7001 itself clears — narrower floor (700 → ~640)
+  or more frequent detonation (fuse HP 75 → lower). Also watch
+  the duration median: 51.5 s at 7001 but 62.4 s at 9001, so any
+  round-6 lever should be checked against a second seedBase for
+  median headroom, not just stuck. The magnet stays 130/120; the
   bumper midpoint 570/590 is the best measured point (median
   51.5 s, FSL 4/24).
 
 ## Verification (final code state)
 
 - Lint: `npx tsc --noEmit` clean, exit 0.
-- Build: `npm run build` (vite) succeeds, 446 ms.
+- Build: `npm run build` (vite) succeeds, 460 ms.
 - New/changed tests green: `npx tsx --test
   src/game/generator.test.ts src/game/bot-playtest.test.ts` — **25/25
   pass** (15 generator + 10 bot-playtest, incl. 2 new
   hasRecoveryTools tests).
-- Full suite: **271/278 pass** (`npx tsx --test src/game/*.test.ts`).
+- Full suite: **271/278 pass** (`npx tsx --test src/game/*.test.ts`,
+  run twice with the identical 7 fails both times).
   The 7 fails are exactly the 7 known pre-existing server-test fails
   (room-match forgery #130, F1b matrix #153, link matrix #193,
   leaderboard forgery #204, staffSkin #264, tag #270, staff-name
-  #271); the flaky 8th passed this run (baseline 270/278, this run
-  271/278 — no new failure caused by this cycle: the diff touches
-  only `src/game/generator.ts` plus the gate JSONs and this journal).
-- Final gate proof: **7/9**, seedBase 7001, 24 mixed + 40 symmetry,
+  #271); no new failure caused by this cycle: the diff touches
+  only `src/game/generator.ts` plus the gate JSONs and this journal.
+- Final gate proof: **8/9**, seedBase 7001, 24 mixed + 40 symmetry,
   `docs/generator-v2-gate-2026-12-07.json` (generated 2026-12-07
-  09:44 UTC). g1/g2/g5/g6/g8/g9 identical to the round-3 canonical
-  numbers (determinism check); g3/g7 identical between the r4b
-  2-candidate run and the full proof.
+  10:15 UTC). g1/g2/g5/g6/g8/g9 identical to the round-4 canonical
+  numbers (determinism check); g3/g4 identical between the
+  2-candidate run and the full proof; g7 identical to the round-4
+  canonical numbers (the 7001 stall reproduces exactly).
+  Fresh-seed evidence: g7 PASS at seedBase 8001, stuck 0 at 9001
+  (`docs/generator-v2-gatefix-r5-g7-8001.json`,
+  `docs/generator-v2-gatefix-r5-g7-9001.json`).
 
 ## Notes
 
 - The gate-proof runner writes the JSON without a notes field, so
-  the hasRecoveryTools change is documented here and in the `notes`
-  field added to `docs/generator-v2-gate-2026-12-07.json`.
+  the hasRecoveryTools change is documented here; round 5 adds a
+  `notes` field to `docs/generator-v2-gatefix-r5-2026-12-07.json`
+  and to the canonical copy of it.
 - Round discipline: one targeted change per candidate per round,
   except air-lanes round 1 (jet + highs address different metrics
   on different components, and the per-metric verdicts keep
