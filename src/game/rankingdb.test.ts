@@ -79,7 +79,7 @@ function sampleProfile(handle: string): PlayerProfile {
       deathFx: 'pixel',
       emote: 'BONK!',
     },
-    mapStats: { 'Glacier Spire': { played: 3, wins: 2, knockouts: 7 } },
+    mapStats: { 'glacier-spire': { name: 'Glacier Spire', played: 3, wins: 2, knockouts: 7, falls: 4 } },
   };
 }
 

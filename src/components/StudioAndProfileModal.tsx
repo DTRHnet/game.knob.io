@@ -16,6 +16,7 @@ import {
 } from '../game/types';
 import { MapEditor } from './MapEditor';
 import { SERVER_LOCATION, SERVER_REGION } from '../game/profile';
+import { yourMapRows } from '../game/mapstats';
 
 export type StudioTab = 'editor' | 'profile' | 'replays' | 'rankings';
 
@@ -461,32 +462,38 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                   </div>
                 </div>
 
-                {/* Map-Specific Performance Table */}
+                {/* Your maps (F2): the per-map record, derived from
+                    the server payload by yourMapRows — the surface
+                    renders exactly what the server holds. */}
                 <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2.5">
-                    Map-Specific Performance
+                    Your maps
                   </h4>
-                  {Object.keys(profile.mapStats).length === 0 ? (
+                  {yourMapRows(profile).length === 0 ? (
                     <p className="text-xs text-slate-500">
-                      Complete a match to track map win rates and knockouts per arena.
+                      Complete a match to track your record per arena — played, win rate, KOs, falls and K/D.
                     </p>
                   ) : (
                     <table className="w-full text-xs text-left">
                       <thead className="text-slate-400 border-b border-white/10">
                         <tr>
-                          <th className="py-1.5">Arena</th>
+                          <th className="py-1.5">Map</th>
                           <th className="py-1.5 text-right">Played</th>
-                          <th className="py-1.5 text-right">Wins</th>
+                          <th className="py-1.5 text-right">Win %</th>
                           <th className="py-1.5 text-right">KOs</th>
+                          <th className="py-1.5 text-right">Falls</th>
+                          <th className="py-1.5 text-right">K/D</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5 font-mono tabular-nums">
-                        {Object.entries(profile.mapStats).map(([mapName, st]) => (
-                          <tr key={mapName}>
-                            <td className="py-1.5 font-sans text-slate-200">{mapName}</td>
-                            <td className="py-1.5 text-right text-slate-300">{st.played}</td>
-                            <td className="py-1.5 text-right text-emerald-400">{st.wins}</td>
-                            <td className="py-1.5 text-right text-amber-300">{st.knockouts}</td>
+                        {yourMapRows(profile).map((row) => (
+                          <tr key={row.mapId}>
+                            <td className="py-1.5 font-sans text-slate-200">{row.name}</td>
+                            <td className="py-1.5 text-right text-slate-300">{row.played}</td>
+                            <td className="py-1.5 text-right text-emerald-400">{Math.round(row.winRate * 100)}%</td>
+                            <td className="py-1.5 text-right text-amber-300">{row.knockouts}</td>
+                            <td className="py-1.5 text-right text-rose-300">{row.falls}</td>
+                            <td className="py-1.5 text-right text-slate-200">{row.kd.toFixed(2)}</td>
                           </tr>
                         ))}
                       </tbody>

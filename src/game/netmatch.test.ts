@@ -224,7 +224,7 @@ test('mergeClientProfilePost: forged MMR, stats and region are ignored, cosmetic
       deathFx: 'pixel',
       emote: 'BONK!',
     },
-    mapStats: { 'Glacier Spire': { played: 2, wins: 1, knockouts: 5 } },
+    mapStats: { 'glacier-spire': { name: 'Glacier Spire', played: 2, wins: 1, knockouts: 5, falls: 3 } },
   };
   const forged = {
     handle: 'Alice',

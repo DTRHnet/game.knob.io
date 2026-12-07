@@ -553,9 +553,14 @@ export interface MatchState {
 }
 
 export interface MapStatRecord {
+  /** Display name, carried alongside the stable map-id key (F2). */
+  name: string;
   played: number;
   wins: number;
   knockouts: number;
+  /** Deaths on this map (F2 — the sim always reported them per
+   *  match; they were simply never summed per map). */
+  falls: number;
 }
 
 export interface PlayerProfile {
