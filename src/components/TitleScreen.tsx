@@ -3,6 +3,7 @@ import { GameMode, PlayerProfile } from '../game/types';
 import { COPYRIGHT_LINE, GOAL_LINE, TOUCH_LEGEND } from '../game/onboarding';
 import { BETA_LABEL, IS_BETA, VERSION_LABEL } from '../game/version';
 import { StaffName } from './StaffName';
+import { RankLegend, RankSummary } from './RankLine';
 import { useMobileControls } from './useMobileControls';
 
 interface TitleScreenProps {
@@ -83,10 +84,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium">
                 <span><StaffName name={profile.handle} staff={profile.staff} /></span>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{profile.tier} ({profile.mmr} MMR)</span>
+                <RankSummary tier={profile.tier} mmr={profile.mmr} />
                 <span aria-hidden="true">·</span>
                 <span>{profile.season}</span>
               </div>
+              <RankLegend className="mt-1.5 max-w-md text-[11px] leading-snug text-slate-400" />
             </div>
           </div>
 
@@ -140,6 +142,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               Studio & Profile
             </button>
           </div>
+          <p className="text-[11px] text-slate-400 -mt-4">
+            Play Now starts instantly against bots — practice, no rating at stake.
+          </p>
         </div>
       </div>
 
