@@ -110,10 +110,10 @@ task 222's scope.
 
 The task 223 harness exists now (`src/game/bot-playtest.ts`,
 `scripts/run-bot-playtest.ts`; seedBase 7001, 24 mixed + 40 symmetry).
-Gate ran 8 times this day. Original proof run 0/6; after 8 fix rounds **4/6
-pass** (Breaker Yard, The Lift, Pinball Cathedral, The Pit). Reports:
+Gate ran 12 times this day. Original proof run 0/6; after 12 fix rounds **5/6
+pass** (Breaker Yard, Crosswind Flats, The Lift, Pinball Cathedral, The Pit). Reports:
 `docs/bot-playtest-proof-2026-12-07.json` (original) and
-`docs/bot-playtest-rerun<N>-2026-12-07.json` (N = 1..8).
+`docs/bot-playtest-rerun<N>-2026-12-07.json` (N = 1..12).
 
 ### Results by round (passes / failing gates)
 
@@ -128,8 +128,12 @@ pass** (Breaker Yard, The Lift, Pinball Cathedral, The Pit). Reports:
 | 6 | 4/6 | Crosswind spawn-safety 10.1%; Pipeworks median 120s + t/o 54.2% + stuck 7 (recovery 73.8% — over-saving) |
 | 7 | 4/6 | Crosswind t/o 25.0% + spawn-safety 9.4% + stuck 7; Pipeworks median 120s + t/o 62.5% + stuck 4 |
 | 8 | 4/6 | Crosswind stuck 11 (only fail — spawn-safety + symmetry + recovery all pass); Pipeworks median 120s + t/o 54.2% + stuck 6 |
+| 9 | 4/6 | Crosswind stuck 10 (widening fixed symmetry 65% -> 52.5%, not the wedge); Pipeworks t/o 70.8% + stuck 24 (terrace spawns backfired) |
+| 10 | 5/6 | **Crosswind PASS.** cf-mid Y-mover, stuck 10 -> 0. Pipeworks t/o 50% + stuck 14, recovery 87.9% (jet-height cut raised recovery) |
+| 11 | 5/6 | Pipeworks median 63s + stuck 7 (jet 100 -> 80 px; hover at the jet edge probed, 5 of 7) |
+| 12 | 5/6 | Pipeworks median 71.8s + stuck 4 (jet 80 -> 70 px; hover gone, terrace/crate pin left) |
 
-### Per-map final state (round 8)
+### Per-map final state (round 12)
 
 - **Breaker Yard — PASS.** Split main floor + bridge-over-gap (Factory
   pattern) fixed stuck (15 → 0); wider halves (300px) + inward spawns
@@ -144,18 +148,20 @@ pass** (Breaker Yard, The Lift, Pinball Cathedral, The Pit). Reports:
   tipped recovery 18.9% → 22.0%. Median 55.7s, t/o 16.7%.
 - **The Pit — PASS.** Floor raised to 560 (136px fall space) tipped
   recovery 8% → 22.4%. Median 30.9s, stuck 0, symmetry 30.0% (at the edge).
-- **Crosswind Flats — 1 fail: stuck 11** (first at (651,404), cf-mid
-  centre). Spawn-safety, symmetry (65%), recovery (21.9%), timeout
-  (20.8%) all pass. The stuck is a wedge on cf-mid: s3/s4 spawn on it and
-  the fight concentrates there. Next step: spread the spawns off cf-mid
-  (to cf-low/cf-high or the strip), widen cf-mid, or make it a mover.
-- **Pipeworks — 3 fails: median 120s, timeout 54.2%, stuck 6** (first at
-  (656,444), pyr-1 centre — the hill wedge). Recovery 68.8% passes but
-  the map over-saves: the centre + side jets cover almost the whole
-  bottom, so bots almost never die. Next step: remove the side jets
-  (outer-edge falls die) and/or narrow the centre jet further; the pyr-1
-  hill wedge needs the fight spread off the pyramid or a smaller hill.
-
+- **Crosswind Flats — PASS.** Round 9 widened cf-mid 320 -> 480: symmetry 65% -> 52.5% and
+  spawn-safety 7.2% -> 5.3%, but stuck barely moved (11 -> 10) — the wedge is a
+  chest-to-chest shove at the centre, not edge-pinning. Round 10 made cf-mid a gentle
+  Y-mover (range 20, speed 0.8); stuck 10 -> 0. Median 27s, timeout 8.3%, recovery 21.2%
+  (thin margin), symmetry 57.5%.
+- **Pipeworks — 2 fails: median 71.8s, stuck 4** (first at (1167,544), ter-r edge by the
+  crate — the terrace/crate pocket pin). Timeout 16.7% passes, recovery 50.8% passes,
+  symmetry 42.5% passes. Round 11's jet-height cut halved the median (119.4s -> 63s) and
+  the pyr-1 Y-mover halved stuck (14 -> 7); round 12's further jet cut (80 -> 70 px) cleared
+  the jet-edge hover but the median moved the wrong way (63s -> 71.8s) while recovery fell to
+  50.8% — the median does not track the jet lever monotonically. Best median was round 11
+  (63s); best stuck is round 12 (4). Next step for a future round: move the crates inward to
+  widen the outer terrace pockets (the remaining stuck mode), and find a median lever other
+  than jet height.
 ### Engine lessons (for future map authors)
 
 - **Sticky is a glue trap for bots.** Contact with `|nx| > 0.65` sets
@@ -211,6 +217,28 @@ pass** (Breaker Yard, The Lift, Pinball Cathedral, The Pit). Reports:
   cf-wind-high fx +360 not +420) and burned a gate run each on an
   unchanged tree. Grep the actual lines before writing the edit script.
 
+- **Jet height, not width, is the sensitive recovery knob.** Pipeworks rounds 8–9 proved
+  width inert (680 -> 560 -> 420 px moved recovery not at all: 71.5% -> 68.8% -> 68.8%).
+  Height moves it hard: jet top 570 -> 620 -> 640 -> 650 moved recovery 68.8% -> 87.9% ->
+  74.1% -> 50.8%. Working model: the jet is a velocity filter — a fall entering at v is saved
+  iff v < sqrt(2 × net-lift × jet-height); gravity falls from pyr-1 enter at ~367 px/s, so the
+  cutoff crosses them between 80–100 px of jet height. But the median does not track recovery
+  monotonically (round 12: recovery 74% -> 51% yet median 63s -> 72s) — do not chase the median
+  with the same lever twice.
+- **A mover breaks a static wedge; width does not.** Crosswind cf-mid widened 320 -> 480 fixed
+  symmetry and spawn-safety but stuck barely moved (11 -> 10). Making cf-mid a gentle Y-mover
+  (range 20, speed 0.8) took stuck 10 -> 0. The same trick on pyr-1 (range 15) halved Pipeworks
+  stuck (14 -> 7). Movers are now the first-line wedge fix.
+- **A rescue jet can suspend bots at its top edge.** Round 11 probe: 5 of 7 Pipeworks stuck
+  incidents were two bots hovering at y 618, feet on the jet top (640) — a slow entry balances on
+  the boundary and dithers under 12 px for 6 s+. Shortening the jet (80 -> 70 px, top 640 -> 650)
+  cleared the hover. The remaining stuck mode is a terrace-edge pin next to the breakable crates
+  (first at (1167,544), mirror of round 9's (113,544)) — the crate makes a pocket two bots fill
+  head-on.
+- **Terrace spawns backfire.** Moving Pipeworks s3/s4 onto the terraces put two same-team bots
+  per terrace; stuck 6 -> 24 and timeout 54.2% -> 70.8%. Reverted the same round. Spreading
+  spawns only helps if each platform gets at most one spawn per side.
+
 ### Full-suite discrepancy (pre-existing, not this cycle's scope)
 
 The harness doc claims 261/261 at commit 7014368; on this tree the full
@@ -225,9 +253,7 @@ isolation). Worth flagging to task 223; not fixed here.
 
 ### Still owed (carried from above, updated)
 
-- **§3.3 gate per map** — 4/6 pass (see above). Crosswind (stuck on
-  cf-mid) and Pipeworks (timeout + stuck) remain. Task 223 owns the
-  harness; task 221 owns the map fixes.
+- **§3.3 gate per map** — 5/6 pass (see above). Pipeworks (median 71.8s + stuck 4) remains — best median was round 11 (63s), best stuck is round 12 (4); the next round should move the crates inward and find a median lever other than jet height. Task 223 owns the harness; task 221 owns the map fixes.
 - **Pinball Cathedral 120 Hz load check** — still pending task 223.
 - **§5 visual identity (task 222)** — the stepped-pyramid look and the
   sticky-pipe look move to the motif pass; the maps are data-only until
