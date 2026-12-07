@@ -248,6 +248,8 @@ export default function App() {
   const botBrainsRef = useRef<Map<string, BotBrain>>(new Map());
   const shellRef = useRef<ShellState>('title');
   const keysRef = useRef<Set<string>>(new Set());
+  // Left mouse button held = Heavy (Kev, 2026-12-07), alongside Shift / X.
+  const mouseHeavyRef = useRef(false);
   const touchInputRef = useRef<PlayerInput>({
     left: false,
     right: false,
@@ -818,7 +820,12 @@ export default function App() {
         up: ks.has('ArrowUp') || ks.has('KeyW') || ks.has('Space') || ti.up || gpJump,
         down: ks.has('ArrowDown') || ks.has('KeyS') || ti.down,
         heavy:
-          ks.has('ShiftLeft') || ks.has('ShiftRight') || ks.has('KeyX') || ti.heavy || gpHeavy,
+          ks.has('ShiftLeft') ||
+          ks.has('ShiftRight') ||
+          ks.has('KeyX') ||
+          ti.heavy ||
+          gpHeavy ||
+          mouseHeavyRef.current,
         emote: ks.has('KeyE') || ti.emote,
         spinLeft,
         spinRight,
@@ -1230,8 +1237,23 @@ export default function App() {
       };
     };
 
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if (shellRef.current !== 'playing' || modalOpenRef.current) return;
+      mouseHeavyRef.current = true;
+      latchInputSnapshot();
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if (!mouseHeavyRef.current) return;
+      mouseHeavyRef.current = false;
+      latchInputSnapshot();
+    };
+
     const clearKeys = () => {
       keysRef.current.clear();
+      mouseHeavyRef.current = false;
       touchInputRef.current = {
         left: false,
         right: false,
@@ -1249,12 +1271,16 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('blur', clearKeys);
     document.addEventListener('visibilitychange', clearKeys);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('blur', clearKeys);
       document.removeEventListener('visibilitychange', clearKeys);
     };

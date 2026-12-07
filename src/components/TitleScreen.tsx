@@ -159,7 +159,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="text-xs text-slate-400 font-mono tracking-tight">
           {touchClient
             ? TOUCH_LEGEND
-            : 'WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X Heavy · E Emote'}
+            : 'WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X / Left Click Heavy · E Emote'}
         </div>
         <div data-testid="version-line" className="text-[11px] text-slate-500 tabular-nums">
           {VERSION_LABEL}
