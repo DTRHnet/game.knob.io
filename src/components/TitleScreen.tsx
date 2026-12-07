@@ -4,6 +4,7 @@ import { COPYRIGHT_LINE, GOAL_LINE, TOUCH_LEGEND } from '../game/onboarding';
 import { BETA_LABEL, IS_BETA, VERSION_LABEL } from '../game/version';
 import { StaffName } from './StaffName';
 import { RankLegend, RankSummary } from './RankLine';
+import { LegalNote } from './LegalNote';
 import { useMobileControls } from './useMobileControls';
 
 interface TitleScreenProps {
@@ -167,6 +168,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div data-testid="copyright-line" className="text-[11px] text-slate-500">
           {COPYRIGHT_LINE}
         </div>
+        {/* CG-B: the in-game Privacy & Terms mention (CrazyGames
+            QA checklist). pointer-events-auto: the footer sits in
+            the pointer-events-none title layer, and the legal
+            link must be clickable once LEGAL_URL is set. */}
+        <LegalNote className="pointer-events-auto max-w-xl text-[11px] leading-snug text-slate-500" />
       </div>
     </div>
   );

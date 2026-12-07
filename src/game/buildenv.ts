@@ -39,6 +39,18 @@ export const WS_ORIGIN = (
   env.VITE_WS_ORIGIN ?? (IS_PORTAL_BUILD ? 'wss://knob.dtrh.net' : '')
 ).replace(/\/$/, '');
 
+/**
+ * Legal pages (CG-B; CrazyGames QA checklist): the Privacy Policy
+ * and Terms & Conditions live OUTSIDE the game bundle, on a
+ * Leverine page. This is the single named target for every in-game
+ * legal link, set with VITE_LEGAL_URL at build time so it can be
+ * pointed at the Leverine privacy page the moment that page
+ * exists. Empty (the default today) means "not published yet":
+ * the in-game Privacy & Terms note still renders, without a live
+ * link — no placeholder URL is ever shipped.
+ */
+export const LEGAL_URL = (env.VITE_LEGAL_URL ?? '').replace(/\/$/, '');
+
 /** Resolve an API path against the build's origin. */
 export function apiUrl(path: string): string {
   return API_ORIGIN ? `${API_ORIGIN}${path}` : path;

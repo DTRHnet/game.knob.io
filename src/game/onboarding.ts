@@ -39,6 +39,18 @@ export const TOUCH_LEGEND =
 export const COPYRIGHT_LINE =
   'Knob.io © 2026 Leverine — All rights reserved · games@leverine.com';
 
+/**
+ * Privacy & Terms note (CG-B; the CrazyGames QA checklist asks
+ * for an in-game mention of Terms & Conditions and/or Privacy
+ * Policy — the game had none). Short and factual; the link
+ * target is LEGAL_URL (buildenv.ts), never a literal here, so
+ * the wording stays put when the legal page is published.
+ */
+export const LEGAL_HEADING = 'Privacy & Terms';
+
+export const LEGAL_TEXT =
+  'Knob.io is made by Leverine. Our Privacy Policy and Terms & Conditions cover what the game keeps (player names, match records and scores) and the rules for playing.';
+
 /** How long the objective strip stays up without a first KO. */
 export const OBJECTIVE_STRIP_MS = 6000;
 

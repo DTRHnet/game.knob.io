@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import {
   COPYRIGHT_LINE,
   GOAL_LINE,
+  LEGAL_HEADING,
+  LEGAL_TEXT,
   OBJECTIVE_STRIP_MS,
   OBJECTIVE_STRIP_TEXT,
   ONBOARDING_STORAGE_KEY,
@@ -51,6 +53,12 @@ test('copyright line matches the approved wording exactly', () => {
     COPYRIGHT_LINE,
     'Knob.io © 2026 Leverine — All rights reserved · games@leverine.com'
   );
+});
+
+test('legal note names both documents (CG-B QA checklist)', () => {
+  assert.equal(LEGAL_HEADING, 'Privacy & Terms');
+  assert.ok(LEGAL_TEXT.includes('Privacy Policy'));
+  assert.ok(LEGAL_TEXT.includes('Terms & Conditions'));
 });
 
 test('a fresh handle has the strip pending', () => {
