@@ -299,7 +299,7 @@ export interface ArenaMap {
   advancedPhysics: boolean;
   physicsOverrides?: Partial<PhysicsCVars>;
   bounds: { width: number; height: number };
-  bgStyle: 'slate_grid' | 'glacier' | 'forge' | 'reactor';
+  bgStyle: 'slate_grid' | 'glacier' | 'forge' | 'reactor' | 'sky' | 'mesa';
   platforms: MapPlatform[];
   zones: MapZone[];
   joints: MapJoint[];
