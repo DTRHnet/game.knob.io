@@ -6,6 +6,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { BUILTIN_MAPS, getDailyChallengeMap, getWeeklyRankedMap } from './src/game/maps';
+import { resolveGeneratedLobbyMap } from './src/game/promotions';
 import {
   applyMatchToMapStats,
   buildIdToName,
@@ -707,6 +708,7 @@ function resolveRoomMap(room: LobbyRoomSummary): ArenaMap {
   return (
     BUILTIN_MAPS.find((m) => m.id === room.mapId) ??
     store.maps.find((m) => m.id === room.mapId) ??
+    resolveGeneratedLobbyMap(room.mapId, room.mode, room.advancedPhysics) ??
     getDailyChallengeMap()
   );
 }
