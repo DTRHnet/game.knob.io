@@ -298,6 +298,9 @@ export interface ArenaMap {
   recommendedMode: GameMode;
   advancedPhysics: boolean;
   physicsOverrides?: Partial<PhysicsCVars>;
+  /** §2.3 per-map survival tuning (defaults 7.2 / 4.5 = the hardcoded rates). */
+  survivalShrinkRate?: number; // px/s the survival circle shrinks
+  survivalRiseRate?: number; // px/s the survival hazard rises
   bounds: { width: number; height: number };
   bgStyle: 'slate_grid' | 'glacier' | 'forge' | 'reactor' | 'sky' | 'mesa';
   /** §5.2: per-map accent colour + motif name (data only; the renderer reads them once task 222 lands). */

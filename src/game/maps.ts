@@ -523,6 +523,186 @@ export const BUILTIN_MAPS: ArenaMap[] = [
       { type: 'koth_hill', x: 640, y: 400, radius: 45 },
     ],
   },
+  {
+    id: 'twin-docks',
+    name: 'Twin Docks',
+    author: 'KnobCore',
+    version: '1.0.0',
+    changelog: 'Mirror-image dockyards with a breakable mid-bridge and a centre wind river that reverses on an 8 second timer. Gate fix 2026-12-07: bridge bobs (Y-mover 15/0.8) to break the static bridge wedge (round 1 stuck 1 at (676,437)); first-stock-loser 0/24 under watch.',
+    pool: 'casual',
+    supportedModes: ['ctf', 'classic'],
+    recommendedMode: 'ctf',
+    advancedPhysics: false,
+    bounds: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+    bgStyle: 'slate_grid',
+    platforms: [
+      { id: 'td-dock-l', x: 300, y: 560, w: 320, h: 32, angle: 0, material: 'standard', active: true },
+      { id: 'td-dock-r', x: 980, y: 560, w: 320, h: 32, angle: 0, material: 'standard', active: true },
+      // Breakable mid-bridge spanning the gap (the Breaker Yard pattern: a
+      // bridge over a gap, jumped on from a dock inner edge, not a ceiling
+      // over the fight). Meets both dock edges: 85px rise, no horizontal gap.
+      // Gate fix round 2: the bridge bobs (Y-mover 15/0.8) to break the static
+      // bridge wedge (stuck 1 at (676,437) in round 1). Movers are the proven
+      // wedge fix (cf-mid 10 -> 0, pyr-1 halved stuck, terraces 14 -> 0).
+      { id: 'td-bridge', x: 640, y: 470, w: 360, h: 22, angle: 0, material: 'breakable', breakableHp: 90, active: true, tag: 'mid-bridge', moveAxis: 'y', moveRange: 15, moveSpeed: 0.8 },
+      { id: 'td-ledge-l', x: 300, y: 420, w: 180, h: 22, angle: 0, material: 'standard', active: true },
+      { id: 'td-ledge-r', x: 980, y: 420, w: 180, h: 22, angle: 0, material: 'standard', active: true },
+    ],
+    zones: [
+      // The river: a horizontal wind lane across the centre gap. It sits below
+      // the bridge (bottom 481) and above the rescue jet, so it never shoves a
+      // bot standing on either. Reversed by the timer trigger below.
+      { id: 'td-river', type: 'wind', x: 640, y: 545, w: 360, h: 110, fx: 320, fy: 0, strength: 1, active: true, tag: 'river' },
+      // Rescue jet under the centre gap (never under a solid platform: a jet
+      // under a floor pins bots against its underside). Blasted bots rise
+      // through the gap; the exit speed tops out just below the bridge.
+      { id: 'td-rescue', type: 'wind', x: 640, y: 680, w: 300, h: 80, fx: 0, fy: -1400, strength: 1, active: true, tag: 'dock-rescue' },
+    ],
+    joints: [],
+    bumpers: [],
+    triggers: [
+      // Debut of the dormant timer + reverse_wind primitives (plan 2.2).
+      // Both exist wired in the engine (physics.ts timer branch +
+      // executeTriggerAction reverse_wind); no engine change was needed.
+      // Note: a timer trigger fires once at t=0 (cooldown starts at 0),
+      // then every intervalSec after that.
+      {
+        id: 'td-trig-1',
+        name: 'River Reversal',
+        event: 'timer',
+        sourceTag: 'river',
+        intervalSec: 8,
+        action: 'reverse_wind',
+        targetTag: 'river',
+        cooldownSec: 8,
+      },
+    ],
+    spawns: [
+      { id: 's1', x: 250, y: 483, team: 1 },
+      { id: 's2', x: 1030, y: 483, team: 2 },
+      { id: 's3', x: 390, y: 483, team: 1 },
+      { id: 's4', x: 890, y: 483, team: 2 },
+    ],
+    objectives: [
+      { type: 'ctf_flag', x: 640, y: 415, radius: 22 },
+      { type: 'ctf_goal_a', x: 300, y: 500, radius: 42 },
+      { type: 'ctf_goal_b', x: 980, y: 500, radius: 42 },
+    ],
+  },
+  {
+    id: 'the-crucible',
+    name: 'The Crucible',
+    author: 'KnobCore',
+    version: '1.0.0',
+    changelog: 'A small ring of breakable platforms around one central bumper over the rise, with faster survival shrink and rise for 60 second brawls. Gate fix 2026-12-07: spawns reassigned to rotational symmetry (team 1 top + bottom, team 2 mid + mid; round 1 read 77.5% team 1) and platforms widened with a tamer bumper (round 1 median 14.2s, 100% sub-30s wipeouts). Round 3: ring goes near-continuous (10-20px gaps) and bumper tamed to 320; round 2 median was still 15.2s with 100% sub-30s. Round 4: ring rescales wider and flatter, knob hits softened to 1.15; round 3 median was still 15.5s with a 20.8s max. Round 5: cr-top bobs to break the top-platform shove (round 4 stuck 3, first at (640,346)) and spawns reorder so the gate pairs top+bottom against mid+mid (seat 2 won 17/40 in rounds 2-4 from mid-right while seat 3 won 3-4 from the bottom). Round 6: knob hits softened to 1.0 and bumper tamed to 280 (round 5 fixed stuck 0 and symmetry 70.0% but the bob broke the one 30s+ match: sub30 back to 100%, max 18.5s). Round 7: ring hp 100 -> 500 and mids/bottom widened (probe: hp 100 shattered the whole ring in 2-7s, 6 shatters in a 20s match; hp 500 alone stretched the probe match 15.7s -> 22.9s; the vanishing floor was the KO engine, not knob hits or the bumper). Bumper centred at ring height 490.',
+    pool: 'casual',
+    supportedModes: ['survival', 'classic'],
+    recommendedMode: 'survival',
+    advancedPhysics: false,
+    // Round 4: knob hits softened 1.45 -> 1.15. Rounds 1-3 proved the kills
+    // are bot-vs-bot knockback off a small ring, not gap falls; softer hits
+    // stretch the brawl so the median clears 30s.
+    // Round 6: softened again to 1.0 (round 5 fixed stuck but the bob broke
+    // the one 30s+ match; the brawl needs still softer hits to last).
+    physicsOverrides: { sv_knob_hit_mult: 1.0 },
+    // Per-map survival tuning (plan 2.3): shrink 10 px/s reaches the 195px
+    // minimum at ~48s, rise 6.5 px/s reaches the 480px ceiling at ~42s, so a
+    // 60 second brawl compresses bottom (dead ~27s) then mids (~38s) onto
+    // the top platform. Defaults 7.2 / 4.5 apply to maps without these fields.
+    survivalShrinkRate: 10,
+    survivalRiseRate: 6.5,
+    bounds: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+    bgStyle: 'forge',
+    platforms: [
+      // Gate fix round 2: platforms widened (top 240, mids 220, bottom 260)
+      // and the bumper tamed 380 -> 340: round 1 was a meat-grinder (median
+      // 14.2s, 100% sub-30s wipeouts) with nowhere to land after a bumper hit.
+      // Round 5: cr-top bobs (Y-mover 15/0.8, the bridge/leaf pattern) to break
+      // the chest-to-chest shove on the top platform (round 4 stuck 3, first
+      // at (640,346)).
+      { id: 'cr-top', x: 640, y: 380, w: 280, h: 24, angle: 0, material: 'breakable', breakableHp: 500, active: true, moveAxis: 'y', moveRange: 15, moveSpeed: 0.8 },
+      // Gate fix round 3: the ring goes near-continuous (mids 260, bottom 300;
+      // gaps 10-20px) so bumper hits land on a neighbour platform instead of
+      // the void. Round 2 widening alone moved the median only 14.2s -> 15.2s.
+      // Round 7: mids 280 -> 320, bottom 320 -> 360 for more safe floor, and
+      // ring hp 100 -> 500 (probe: hp 100 shattered the whole ring in 2-7s).
+      { id: 'cr-mid-l', x: 320, y: 480, w: 320, h: 24, angle: 0, material: 'breakable', breakableHp: 500, active: true },
+      { id: 'cr-mid-r', x: 960, y: 480, w: 320, h: 24, angle: 0, material: 'breakable', breakableHp: 500, active: true },
+      { id: 'cr-bottom', x: 640, y: 600, w: 360, h: 24, angle: 0, material: 'breakable', breakableHp: 500, active: true },
+    ],
+    zones: [],
+    joints: [],
+    // Round 6: bumper tamed 320 -> 280, the second half of the round-5
+    // sub30 fix (softer hits alone moved the tail once before).
+    // Round 7: bumper centred at ring height 490 (was 460, 80px from the
+    // top platform and 140px from the bottom).
+    bumpers: [
+      { id: 'cr-bump', x: 640, y: 490, radius: 26, impulse: 280, explosive: false, cooldown: 0.4 },
+    ],
+    triggers: [],
+    spawns: [
+      // Round 5: spawn order pairs top+bottom against mid+mid. The gate
+      // harness seats alternate teams (s1/s3 one team, s2/s4 the other),
+      // so the old order paired top+mid-right against mid-left+bottom and
+      // read 75% team 1 in round 4. Team fields stay with their positions.
+      { id: 's1', x: 640, y: 307, team: 1 },
+      { id: 's2', x: 320, y: 407, team: 2 },
+      { id: 's3', x: 640, y: 527, team: 1 },
+      { id: 's4', x: 960, y: 407, team: 2 },
+    ],
+    objectives: [],
+  },
+  {
+    id: 'night-shift',
+    name: 'Night Shift',
+    author: 'KnobCore',
+    version: '1.0.0',
+    changelog: 'After-hours office arena: a split boardroom table, desk-height platforms, partition walls, and water-cooler bumpers over the centre gap. Gate fix 2026-12-07: coolers mirrored (round 1 single cooler skewed the fight 76.1% onto table-r, symmetry 72.5%), leaf bobs to break the leaf wedge (stuck 3), partitions moved to the inner desk ends (occupancy 0.1%), tables narrowed and jet narrowed (median 120s, timeout 58.3%). Round 3: partitions go standard (sticky at the inner ends glued bots: stuck 375) and jet widened to 170 (recovery 12.9%). Round 4: partitions (ns-part-l/r) removed outright (standard at the inner ends still wedged bots: stuck 11) and the rescue jet removed (it could not reach the desk and table-end falls; the map declares no recovery tools like Breaker Yard).',
+    pool: 'casual',
+    supportedModes: ['classic', 'koth'],
+    recommendedMode: 'classic',
+    advancedPhysics: false,
+    bounds: { width: ARENA_WIDTH, height: ARENA_HEIGHT },
+    bgStyle: 'slate_grid',
+    platforms: [
+      // Gate fix round 2: tables narrowed 280 -> 240 from the outer ends
+      // (round 1 median 120s, timeout 58.3%: too much safe floor, edge KOs rare).
+      { id: 'ns-table-l', x: 420, y: 560, w: 240, h: 30, angle: 0, material: 'standard', active: true },
+      { id: 'ns-table-r', x: 860, y: 560, w: 240, h: 30, angle: 0, material: 'standard', active: true },
+      // Breakable table leaf spanning the gap (the Breaker Yard pattern).
+      // Gate fix round 2: the leaf bobs (Y-mover 15/0.8) to break the static
+      // leaf wedge (round 1 stuck 3, first at (672,437)).
+      { id: 'ns-leaf', x: 640, y: 470, w: 200, h: 22, angle: 0, material: 'breakable', breakableHp: 90, active: true, tag: 'table-leaf', moveAxis: 'y', moveRange: 15, moveSpeed: 0.8 },
+      { id: 'ns-desk-l', x: 330, y: 440, w: 200, h: 22, angle: 0, material: 'standard', active: true },
+      { id: 'ns-desk-r', x: 950, y: 440, w: 200, h: 22, angle: 0, material: 'standard', active: true },
+      // Round 4: partitions removed outright. They failed in every form:
+      // sticky + outer dead (0.1% occupancy), sticky + inner a glue trap
+      // (stuck 375), standard + inner still wedged bots (stuck 11 at
+      // (383,407), the bot AI steering straight at the opponent).
+    ],
+    // Round 4: no rescue jet. The centre jet could not reach the desk and
+    // table-end falls, so recovery stayed below the floor; the map declares
+    // no recovery tools, like Breaker Yard.
+    zones: [],
+    joints: [],
+    bumpers: [
+      // Gate fix round 2: TWO water coolers, mirrored (round 1 had one cooler
+      // on team 2s table: the fight sat 76.1% on table-r and symmetry read
+      // 72.5% team 1). One cooler per side, same impulse.
+      { id: 'ns-cooler-l', x: 460, y: 500, radius: 22, impulse: 380, explosive: false, cooldown: 0.4 },
+      { id: 'ns-cooler-r', x: 820, y: 500, radius: 22, impulse: 380, explosive: false, cooldown: 0.4 },
+    ],
+    triggers: [],
+    spawns: [
+      { id: 's1', x: 400, y: 484, team: 1 },
+      { id: 's2', x: 880, y: 484, team: 2 },
+      { id: 's3', x: 330, y: 374, team: 1 },
+      { id: 's4', x: 950, y: 374, team: 2 },
+    ],
+    objectives: [
+      { type: 'koth_hill', x: 640, y: 415, radius: 60 },
+    ],
+  },
 ];
 
 // Generator v2 (Helper board task 223): the archetype grammar lives in

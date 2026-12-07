@@ -958,8 +958,8 @@ export function integrateVelocitiesAndPositions(
   }
 
   if (state.config.mode === 'survival') {
-    state.survivalRadius = Math.max(195, 680 - state.timeElapsed * 7.2);
-    state.hazardRiseY = Math.max(480, ARENA_HEIGHT + 35 - state.timeElapsed * 4.5);
+    state.survivalRadius = Math.max(195, 680 - state.timeElapsed * (state.map.survivalShrinkRate ?? 7.2));
+    state.hazardRiseY = Math.max(480, ARENA_HEIGHT + 35 - state.timeElapsed * (state.map.survivalRiseRate ?? 4.5));
   }
 
   for (const p of state.players) {
