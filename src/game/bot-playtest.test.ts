@@ -8,7 +8,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_GATES,
+  evaluateTwoSeedPromotion,
   gatePlaytest,
+  PROMOTION_SEED_BASES,
+  promotedOnAllSeeds,
   hasRecoveryTools,
   heatmapCell,
   heatmapKey,
@@ -16,6 +19,7 @@ import {
   median,
   runBotMatch,
   runPlaytest,
+  runTwoSeedPromotion,
   type PlaytestReport,
 } from './bot-playtest';
 import { BUILTIN_MAPS } from './maps';
@@ -196,10 +200,92 @@ test('hasRecoveryTools: nets below the line and sticky walls count', () => {
   assert.equal(hasRecoveryTools(updraft), true, 'side updraft counts');
 });
 
+test('two-seed promotion rule: pass on both seeds only', () => {
+  assert.deepEqual([...PROMOTION_SEED_BASES], [7001, 9001]);
+  const pass = { ...TINY, passed: true };
+  const fail = { ...TINY, passed: false };
+  assert.equal(promotedOnAllSeeds([pass, pass]), true, 'passes at 7001 and 9001: promoted');
+  assert.equal(promotedOnAllSeeds([pass, fail]), false, 'fails at 9001: not promoted');
+  assert.equal(promotedOnAllSeeds([fail, pass]), false, 'fails at 7001: not promoted');
+  assert.equal(promotedOnAllSeeds([pass, null]), false, 'missing seed run never promotes');
+  assert.equal(promotedOnAllSeeds([]), false, 'no seed runs: not promoted');
+});
+
 test('maxDisplacement and median helpers behave', () => {
   assert.equal(maxDisplacement([{ x: 0, y: 0 }]), 0);
   assert.equal(maxDisplacement([{ x: 0, y: 0 }, { x: 3, y: 4 }, { x: 1, y: 1 }]), 5);
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([4, 1, 3, 2]), 2.5);
   assert.equal(median([]), 0);
+});
+
+/** Minimal fake gate report for promotion-rule tests. */
+function fakeReport(seedBase: number, passed: boolean, failing: string[]): PlaytestReport {
+  return {
+    mapId: 'fake-map',
+    mapName: 'Fake Map',
+    seedBase,
+    passed,
+    verdicts: failing.map((metric) => ({
+      metric,
+      status: 'fail' as const,
+      detail: '',
+      value: '',
+      threshold: '',
+    })),
+  } as unknown as PlaytestReport;
+}
+
+test('two-seed promotion: a pass at one seed only does NOT promote', () => {
+  const promo = evaluateTwoSeedPromotion([
+    fakeReport(7001, true, []),
+    fakeReport(9001, false, ['duration-timeout-rate']),
+  ]);
+  assert.equal(promo.promoted, false);
+  assert.deepEqual(promo.seedBases, [7001, 9001]);
+  assert.deepEqual(promo.perSeed, [
+    { seedBase: 7001, passed: true, failingMetrics: [] },
+    { seedBase: 9001, passed: false, failingMetrics: ['duration-timeout-rate'] },
+  ]);
+  // The reverse direction fails the same way.
+  const promo2 = evaluateTwoSeedPromotion([
+    fakeReport(7001, false, ['stuck']),
+    fakeReport(9001, true, []),
+  ]);
+  assert.equal(promo2.promoted, false);
+  assert.deepEqual(promo2.perSeed[0].failingMetrics, ['stuck']);
+});
+
+test('two-seed promotion: a pass at both seeds promotes', () => {
+  const promo = evaluateTwoSeedPromotion([
+    fakeReport(7001, true, []),
+    fakeReport(9001, true, []),
+  ]);
+  assert.equal(promo.promoted, true);
+  assert.deepEqual(
+    promo.perSeed.map((s) => s.failingMetrics),
+    [[], []],
+  );
+});
+
+test('two-seed promotion: a seed never run counts as a failure', () => {
+  const promo = evaluateTwoSeedPromotion([fakeReport(7001, true, [])]);
+  assert.equal(promo.promoted, false);
+  assert.equal(promo.perSeed[1].passed, false);
+  assert.deepEqual(promo.perSeed[1].failingMetrics, ['gate not run']);
+  assert.equal(evaluateTwoSeedPromotion([]).promoted, false);
+});
+
+test('runTwoSeedPromotion runs the full gate at both seed bases', () => {
+  const { reports, promotion } = runTwoSeedPromotion(GLACIER, {
+    mixedMatches: 2,
+    symmetryMatches: 4,
+  });
+  assert.equal(reports.length, 2);
+  assert.deepEqual(
+    reports.map((r) => r.seedBase),
+    [7001, 9001],
+  );
+  assert.equal(promotion.mapId, 'glacier-spire');
+  assert.equal(promotion.promoted, reports.every((r) => r.passed));
 });

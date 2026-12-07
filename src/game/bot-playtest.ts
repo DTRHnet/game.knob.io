@@ -778,6 +778,20 @@ export function runPlaytest(
   return report;
 }
 
+/**
+ * Two-seed promotion rule (Kev, chat 2026-12-07 07:00 EST \u2014 "Two seed rule"):
+ * a generated candidate is promoted only if it passes the \u00a73.3 gate on
+ * TWO distinct seed sets (the promotion seed bases, 7001 AND 9001). A
+ * single-seed pass is not a promotion signal: round 6 showed 4 of 9
+ * verdicts flip across seeds, so one seed's pass can be a knife-edge.
+ * A null report (candidate invalid / harness skipped) never promotes.
+ */
+export const PROMOTION_SEED_BASES = [7001, 9001] as const;
+
+export function promotedOnAllSeeds(reports: Array<PlaytestReport | null>): boolean {
+  return reports.length > 0 && reports.every((r) => r !== null && r.passed);
+}
+
 /** Apply the §3.3 gates to an aggregated report. */
 export function gatePlaytest(
   report: PlaytestReport,
@@ -952,4 +966,79 @@ export function gatePlaytest(
   }
 
   return verdicts;
+}
+
+/**
+ * Two-seed promotion rule (Kev's decision, 2026-12-07 07:00 EST —
+ * "Two seed rule"): a generated map candidate is promoted only if it
+ * passes the full §3.3 gate on TWO distinct seed sets (seedBase 7001
+ * AND 9001). A single-seed pass is not a promotion signal: round 6
+ * showed 4 of 9 verdicts flip across the two seeds (g3 timeout,
+ * g5/g8 stuck, g7 median, g8 recovery). Single-seed gate behaviour
+ * (runPlaytest / gatePlaytest) is unchanged — this only combines
+ * per-seed reports into a promotion verdict. PROMOTION_SEED_BASES is
+ * defined above (round 6) alongside promotedOnAllSeeds; this builds
+ * the per-seed verdicts on top of it.
+ */
+export interface SeedPromotionVerdict {
+  seedBase: number;
+  passed: boolean;
+  /** Metrics that failed at this seed; ['gate not run'] when no report exists. */
+  failingMetrics: string[];
+}
+
+export interface TwoSeedPromotion {
+  mapId: string;
+  mapName: string;
+  seedBases: number[];
+  perSeed: SeedPromotionVerdict[];
+  /** True only when the gate passes at BOTH seed bases. */
+  promoted: boolean;
+}
+
+/**
+ * Pure evaluation: combine per-seed gate reports into one promotion
+ * verdict. A candidate passing one seed only does NOT promote, and a
+ * seed with no report counts as a failure at that seed.
+ */
+export function evaluateTwoSeedPromotion(
+  reports: PlaytestReport[],
+  seedBases: readonly number[] = PROMOTION_SEED_BASES,
+): TwoSeedPromotion {
+  const first = reports[0];
+  const perSeed: SeedPromotionVerdict[] = seedBases.map((seedBase) => {
+    const report = reports.find((r) => r.seedBase === seedBase);
+    if (!report) {
+      return { seedBase, passed: false, failingMetrics: ['gate not run'] };
+    }
+    return {
+      seedBase,
+      passed: report.passed,
+      failingMetrics: report.verdicts
+        .filter((v) => v.status === 'fail')
+        .map((v) => v.metric),
+    };
+  });
+  return {
+    mapId: first?.mapId ?? '—',
+    mapName: first?.mapName ?? '—',
+    seedBases: [...seedBases],
+    perSeed,
+    promoted: perSeed.every((s) => s.passed),
+  };
+}
+
+/**
+ * Run the full §3.3 gate at both promotion seed bases for one map and
+ * report the per-seed verdicts plus the combined promoted yes/no.
+ */
+export function runTwoSeedPromotion(
+  map: ArenaMap,
+  opts: PlaytestOptions = {},
+  gates: PlaytestGates = DEFAULT_GATES,
+): { reports: PlaytestReport[]; promotion: TwoSeedPromotion } {
+  const reports = PROMOTION_SEED_BASES.map((seedBase) =>
+    runPlaytest(map, { ...opts, seedBase }, gates),
+  );
+  return { reports, promotion: evaluateTwoSeedPromotion(reports) };
 }

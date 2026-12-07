@@ -324,6 +324,84 @@ below the line and sticky walls do).
   known flakiness. Trust-ladder wiring (plan 3.2) still not started.
   Push of the Pi-local commits rides the imac2 route later.
 
+## Round 7 \u2014 two-seed promotion rule implemented + first promotion run, 2026-12-07 ~08:20 EST
+
+- The rule (Kev's decision, chat 2026-12-07 07:00 EST \u2014 "Two seed
+  rule"): a candidate is promoted only if it passes the full \u00a73.3
+  gate at BOTH seedBase 7001 AND 9001. A single-seed pass is not a
+  promotion signal.
+- Implementation, in two layers:
+  - Harness (`src/game/bot-playtest.ts`): `evaluateTwoSeedPromotion(reports)`
+    (pure \u2014 per-seed verdicts with failing metrics; a seed with no report
+    counts as a failure; promoted only if every seed passes) and
+    `runTwoSeedPromotion(map, opts, gates)` (runs the full gate at both
+    `PROMOTION_SEED_BASES` and returns the reports + the promotion verdict).
+    Builds on round 6's `PROMOTION_SEED_BASES` + `promotedOnAllSeeds`.
+    Single-seed `runPlaytest` / `gatePlaytest` behaviour is unchanged.
+  - Runner (`scripts/run-generator-gate.ts`): the default run is now the
+    two-seed promotion run (\u2014 `--seed-bases 7001,9001` by default;
+    `--seed-base <n>` is a single-seed quick check whose pass does NOT
+    promote). Each candidate carries one report per seed (`seedReports`)
+    plus a `promoted` boolean (`valid && promotedOnAllSeeds(...)`);
+    `--strict` exits 1 unless every candidate promotes. The combined JSON
+    carries `seedBases`, `promotionRule`, and per-candidate `seedReports` +
+    `promoted`; each result's `report` stays the first seed's report so
+    single-seed readers keep working.
+- Proof run (one invocation, 24 mixed + 40 symmetry per seed, ~3 min
+  wall): `docs/generator-v2-gatefix-r7-two-seed-promotion-2026-12-07.json`
+  (combined), split into per-seed files in the r6 shape:
+  `docs/generator-v2-gatefix-r7-7001-2026-12-07.json` (8/9) and
+  `docs/generator-v2-gatefix-r7-9001-2026-12-07.json` (5/9). The per-seed
+  files are deep-equal to the combined file's `seedReports`.
+- Result: **5/9 PROMOTED \u2014 g1, g2, g4, g6, g9.** Identical to round 6's
+  two-seed pass set, and every per-seed number reproduces round 6 exactly
+  (determinism check across runs). Per candidate (median / timeout /
+  stuck; recovery where tools exist):
+  - g1 duel-floor: 7001 27.0 s / 0% / 0 PASS; 9001 25.4 s / 0% / 0 PASS
+    \u2014 PROMOTED (recovery n/a \u2014 no tools, both seeds).
+  - g2 duel-floor: 7001 31.7 s / 0% / 0 PASS; 9001 30.9 s / 0% / 0 PASS
+    \u2014 PROMOTED (recovery n/a \u2014 no tools, both seeds; symmetry
+    70.0% at 7001, exactly on the line).
+  - g3 air-lanes: 7001 42.8 s / timeout 20.8% / 0 PASS; 9001 42.0 s /
+    timeout 33.3% / 0 FAIL (duration-timeout-rate) \u2014 NOT promoted.
+  - g4 air-lanes: 7001 33.3 s / 16.7% / 0 PASS; 9001 31.6 s / 16.7% / 0
+    PASS \u2014 PROMOTED.
+  - g5 tower: 7001 48.9 s / 16.7% / 0 PASS; 9001 40.4 s / 12.5% / stuck 1
+    FAIL (stuck) \u2014 NOT promoted.
+  - g6 tower: 7001 27.6 s / 0% / 0 PASS; 9001 31.4 s / 0% / 0 PASS
+    \u2014 PROMOTED.
+  - g7 pinball: 7001 51.5 s / 12.5% / stuck 1 FAIL (stuck); 9001 62.4 s /
+    16.7% / 0 FAIL (duration-median) \u2014 NOT promoted, fails BOTH seeds.
+  - g8 pit: 7001 34.0 s / 0% / recovery 21.7% / 0 PASS; 9001 33.8 s / 0% /
+    recovery 19.4% / stuck 1 FAIL (recovery, stuck) \u2014 NOT promoted
+    (symmetry 70.0% at 9001, exactly on the line).
+  - g9 terraces: 7001 52.9 s / 12.5% / 0 PASS; 9001 37.1 s / 20.8% / 0
+    PASS \u2014 PROMOTED.
+- Fails BOTH seeds consistently: **g7 pinball only** \u2014 stuck 1 at 7001
+  (median 51.5 s, otherwise clean) and median 62.4 s at 9001 (stuck 0).
+  It fails on different metrics at the two seeds and is the only
+  candidate with no passing seed: the next-step input for geometry work.
+  No geometry work was started on g3/g5/g7/g8 in this chunk; g3/g5/g8
+  each hold one passing seed and fail on a single incident or a few
+  points of margin.
+- Verification (final code state): `npx tsc --noEmit` clean. `npm run build`
+  (vite) succeeds, 736 ms. Generator + harness tests **30/30** (`npx tsx
+  --test src/game/generator.test.ts src/game/bot-playtest.test.ts` \u2014 15
+  generator + 15 bot-playtest, incl. 4 new two-seed tests: one-seed-only
+  does not promote, both-seeds promotes, unrun seed counts as failure,
+  `runTwoSeedPromotion` runs the gate at both seed bases). Full suite
+  **276/283** with exactly the 7 known pre-existing server-test fails
+  (room-match forgery, F1b matrix, link matrix, leaderboard forgery,
+  staffSkin, tag, staff-name); two earlier full runs in this chunk showed
+  an 8th flaky server-test failure (spectator-chat ECONNRESET twice,
+  queue:startBots once at HEAD) that varies run to run, passes in
+  isolation, and touches no file this chunk changed \u2014 none of the
+  failing server tests import the harness or the generator. Gate
+  thresholds byte-identical to the round-3 baseline (`DEFAULT_GATES`
+  === r3 `gates`, same key order and values). `src/game/maps.ts`
+  untouched (0 diff lines). No geometry changes anywhere in this chunk.
+
+
 ## Notes
 
 - The gate-proof runner writes the JSON without a notes field, so
