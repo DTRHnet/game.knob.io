@@ -132,3 +132,10 @@ UI surfaces (new `src/components/RankLine.tsx`):
   src copies, backups `dist.bak-20261207-uihonesty` and
   `src.bak-20261207-uihonesty`, knob.service restart) ships HEAD +
   this pass only — CG-A ships when its owner ships it.
+- Addendum (same night): the journal commit (4114f31) swept in
+  CG-A hunks their agent had staged in the shared index at that
+  moment (package.json 2 lines, server.ts 4, TitleScreen.tsx 34,
+  version.ts + version.test.ts new) — the F1c accident in reverse.
+  Content intact, nothing overwritten; history left as-is per the
+  F1c precedent. This addendum was committed with an explicit
+  pathspec for that reason.
