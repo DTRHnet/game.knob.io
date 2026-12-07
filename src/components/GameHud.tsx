@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArcadeModifier, GameMode, PlayerState } from '../game/types';
 import { TouchJoysticks } from './TouchJoysticks';
+import { StaffName } from './StaffName';
 
 export interface HudSnapshot {
   timeRemaining: number;
@@ -11,6 +12,7 @@ export interface HudSnapshot {
   players: Array<{
     id: string;
     name: string;
+    staff?: boolean;
     color: string;
     stocks: number;
     alive: boolean;
@@ -57,6 +59,7 @@ interface GameHudProps {
     text: string;
     time: string;
     spectator?: boolean;
+    staff?: boolean;
   }>;
   onSendChat?: (text: string) => void;
 }
@@ -288,7 +291,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div className="max-h-24 overflow-y-auto text-[11px] space-y-0.5">
             {(chatMessages ?? []).slice(-4).map((c) => (
               <div key={c.id} className="text-slate-300">
-                <strong className="text-white mr-1">{c.sender}:</strong>
+                <strong className="text-white mr-1"><StaffName name={c.sender} staff={c.staff} />:</strong>
                 {c.spectator && (
                   <span className="text-cyan-300 text-[10px] font-semibold mr-1">
                     watching
@@ -349,7 +352,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 style={{ backgroundColor: p.color }}
               />
               <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
-                {p.name}
+                <StaffName name={p.name} staff={p.staff} />
               </span>
 
               {/* Stock Pips */}

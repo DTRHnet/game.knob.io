@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ARENA_HEIGHT, ARENA_WIDTH, BUILTIN_MAPS } from '../game/maps';
 import { createMatchState } from '../game/physics';
+import { StaffName } from './StaffName';
 import { applyReplayFrame, CameraView, renderMatchCanvas } from '../game/renderer';
 import {
   ArenaMap,
@@ -27,11 +28,13 @@ interface LeaderboardRow {
   losses: number;
   knockouts: number;
   ratedMatches: number;
+  staff?: boolean;
 }
 
 interface WeeklyRow {
   rank: number;
   handle: string;
+  staff?: boolean;
   wins: number;
   knockouts: number;
   matches: number;
@@ -636,7 +639,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
               {board?.self && (
                 <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4 text-sm text-slate-300">
                   <span className="text-white font-semibold">
-                    {profile.handle}
+                    <StaffName name={profile.handle} staff={profile.staff} />
                   </span>
                   {board.self.placed ? (
                     <>
@@ -697,7 +700,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                             #{row.rank}
                           </span>
                           <span className="flex-1 font-semibold truncate">
-                            {row.handle}
+                            <StaffName name={row.handle} staff={row.staff} />
                           </span>
                           <span className="hidden sm:inline text-xs text-slate-400">
                             {row.tier}
@@ -745,7 +748,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                             #{row.rank}
                           </span>
                           <span className="flex-1 font-semibold truncate">
-                            {row.handle}
+                            <StaffName name={row.handle} staff={row.staff} />
                           </span>
                           <span className="tabular-nums text-xs text-slate-400">
                             {row.wins}W · {row.knockouts} KO ·{' '}

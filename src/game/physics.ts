@@ -1,4 +1,5 @@
 import { ARENA_HEIGHT, ARENA_WIDTH } from './maps';
+import profanityWordsData from './profanity-words.json';
 import {
   AIPolicy,
   ArenaMap,
@@ -32,6 +33,8 @@ export const SOFT_CAP_RECOVERY_PER_SEC = 2.4;
 export interface PlayerSeed {
   id: string;
   name: string;
+  /** Server-attested staff flag (design A.1). */
+  staff?: boolean;
   isHuman: boolean;
   aiPolicy: AIPolicy;
   team: 0 | 1 | 2;
@@ -237,6 +240,7 @@ export function createMatchState(
     return {
       id: s.id,
       name: s.name,
+      staff: s.staff === true,
       isHuman: s.isHuman,
       aiPolicy: s.aiPolicy,
       team: s.team,
@@ -1827,7 +1831,11 @@ export function updateMmr(currentMmr: number, won: boolean, knockouts: number): 
   return Math.max(600, currentMmr + delta);
 }
 
-const BLOCKED_WORDS = ['badword', 'toxic', 'noobtrash', 'cheat', 'hack', 'slur'];
+// One maintained wordlist, held as data (design A.2): the same
+// profanity-words.json the name rules use. 'knob' is never on it.
+const BLOCKED_WORDS: string[] = Array.isArray(profanityWordsData)
+  ? (profanityWordsData as string[])
+  : [];
 
 export function filterProfanity(text: string): { clean: string; flagged: boolean } {
   let flagged = false;
@@ -1836,7 +1844,7 @@ export function filterProfanity(text: string): { clean: string; flagged: boolean
     const regex = new RegExp(`\\b${word}\\b`, 'gi');
     if (regex.test(clean)) {
       flagged = true;
-      clean = clean.replace(regex, '***');
+      clean = clean.replace(regex, '****');
     }
   }
   return { clean, flagged };

@@ -191,8 +191,8 @@ test('spectators can send room chat, and joins/sends are counted', { timeout: 12
 
     // (d) moderation parity + empty drop.
     watcher.send({ type: 'lobby:chat', text: 'you badword' });
-    const modded = await ann.waitForChat((c) => c.sender === 'Watcher' && c.text.includes('(moderated)'));
-    assert.ok(modded.room!.chat.some((c) => c.text === 'you *** (moderated)'), 'blocked word masked');
+    const modded = await ann.waitForChat((c) => c.sender === 'Watcher' && c.text === 'you ****');
+    assert.ok(modded.room!.chat.some((c) => c.text === 'you ****'), 'blocked word masked');
     const chatLen = modded.room!.chat.length;
     watcher.send({ type: 'lobby:chat', text: '   ' });
     await sleep(600);

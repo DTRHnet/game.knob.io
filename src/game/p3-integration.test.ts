@@ -152,13 +152,16 @@ function stopServer(s: RunningServer): void {
   fs.rmSync(s.tmp, { recursive: true, force: true });
 }
 
-async function claim(base: string, handle: string): Promise<void> {
+async function claim(base: string, handle: string): Promise<string> {
   const res = await fetch(`${base}/api/profile/claim`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ handle }),
   });
   assert.equal(res.status, 200, `claim ${handle}`);
+  const { claimToken } = (await res.json()) as { claimToken: string };
+  assert.ok(claimToken);
+  return claimToken;
 }
 
 test(
@@ -170,8 +173,8 @@ test(
     let frank: TestClient | undefined;
     let watcher: TestClient | undefined;
     try {
-      await claim(server.base, 'Eve');
-      await claim(server.base, 'Frank');
+      const eveToken = await claim(server.base, 'Eve');
+      const frankToken = await claim(server.base, 'Frank');
 
       const roomRes = await fetch(`${server.base}/api/lobbies`, {
         method: 'POST',
@@ -184,6 +187,7 @@ test(
           mapName: 'Glacier Spire',
           ranked: true,
           isPrivate: false,
+          claimToken: eveToken,
         }),
       });
       const room = (await roomRes.json()) as { code: string };
@@ -192,8 +196,8 @@ test(
       eve = new TestClient(3213);
       frank = new TestClient(3213);
       await Promise.all([eve.open(), frank.open()]);
-      eve.send({ type: 'lobby:join', code: room.code, name: 'Eve', color: '#F59E0B' });
-      frank.send({ type: 'lobby:join', code: room.code, name: 'Frank', color: '#06B6D4' });
+      eve.send({ type: 'lobby:join', code: room.code, name: 'Eve', color: '#F59E0B', claimToken: eveToken });
+      frank.send({ type: 'lobby:join', code: room.code, name: 'Frank', color: '#06B6D4', claimToken: frankToken });
       await frank.waitFor((m) => m.type === 'lobby:state');
 
       eve.send({ type: 'lobby:start' });

@@ -1,5 +1,6 @@
 import React from 'react';
 import { GameMode, PlayerProfile } from '../game/types';
+import { StaffName } from './StaffName';
 
 interface TitleScreenProps {
   profile: PlayerProfile;
@@ -66,7 +67,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 KNOB<span className="text-[#FF4D3D]">.IO</span>
               </h1>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium">
-                <span>{profile.handle}</span>
+                <span><StaffName name={profile.handle} staff={profile.staff} /></span>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">{profile.tier} ({profile.mmr} MMR)</span>
                 <span aria-hidden="true">·</span>

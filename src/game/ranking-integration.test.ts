@@ -267,6 +267,7 @@ test(
     let carol: TestClient | undefined;
     let dave: TestClient | undefined;
     try {
+      const tokens: Record<string, string> = {};
       for (const handle of ['Carol', 'Dave']) {
         const claim = await fetch(`${server.base}/api/profile/claim`, {
           method: 'POST',
@@ -274,6 +275,7 @@ test(
           body: JSON.stringify({ handle }),
         });
         assert.equal(claim.status, 200);
+        tokens[handle] = ((await claim.json()) as { claimToken: string }).claimToken;
       }
 
       const roomRes = await fetch(`${server.base}/api/lobbies`, {
@@ -287,6 +289,7 @@ test(
           mapName: 'Glacier Spire',
           ranked: true,
           isPrivate: true,
+          claimToken: tokens.Carol,
         }),
       });
       const room = (await roomRes.json()) as { code: string };
@@ -300,12 +303,14 @@ test(
         code: room.code,
         name: 'Carol',
         color: '#F59E0B',
+        claimToken: tokens.Carol,
       });
       dave.send({
         type: 'lobby:join',
         code: room.code,
         name: 'Dave',
         color: '#06B6D4',
+        claimToken: tokens.Dave,
       });
       await dave.waitFor((m) => m.type === 'lobby:state');
 

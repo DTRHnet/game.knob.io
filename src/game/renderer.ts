@@ -668,6 +668,26 @@ function drawPlayerCircle(ctx: CanvasRenderingContext2D, p: PlayerState, time: n
   ctx.strokeText(p.name, 0, -p.radius - 11);
   ctx.fillStyle = '#f1f5f9';
   ctx.fillText(p.name, 0, -p.radius - 11);
+  // Staff glow (design A.1): a server-verified staff player's
+  // [KNOB] tag is redrawn with a soft wordmark-red glow. The
+  // flag comes from the seed, never from the name text alone.
+  if (p.staff) {
+    const lowerName = p.name.toLowerCase();
+    const tagStart = lowerName.indexOf('[knob]');
+    const tagEnd = tagStart >= 0 ? lowerName.indexOf(']', tagStart) : -1;
+    if (tagStart >= 0 && tagEnd > tagStart) {
+      const tag = p.name.slice(tagStart, tagEnd + 1);
+      const totalW = ctx.measureText(p.name).width;
+      const prefixW = ctx.measureText(p.name.slice(0, tagStart)).width;
+      const tagW = ctx.measureText(tag).width;
+      ctx.save();
+      ctx.shadowColor = '#FF4D3D';
+      ctx.shadowBlur = 9;
+      ctx.fillStyle = '#FFD9D4';
+      ctx.fillText(tag, -totalW / 2 + prefixW + tagW / 2, -p.radius - 11);
+      ctx.restore();
+    }
+  }
 
   // Reactive Emote / Callout Bubble
   if (p.calloutText && p.calloutTimer > 0) {

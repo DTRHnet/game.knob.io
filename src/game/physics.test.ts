@@ -293,7 +293,7 @@ test('AI policies produce valid non-crashing inputs and profanity filter masks b
 
   const mod = filterProfanity('you are toxic');
   assert.equal(mod.flagged, true);
-  assert.equal(mod.clean, 'you are ***');
+  assert.equal(mod.clean, 'you are ****');
   assert.equal(computeRankTier(updateMmr(1440, true, 3)), 'Platinum');
 });
 

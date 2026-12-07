@@ -35,6 +35,17 @@ import { NetClient, type NetStats } from './game/netclient';
 import { SERVER_REGION } from './game/profile';
 import type { NetSnapshot } from './game/netmatch';
 import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
+import { PickSheet, type PickSheetSubmission } from './components/PickSheet';
+import {
+  GATE_STORAGE_KEY,
+  claimTokenKey,
+  loadGate,
+  loadOrCreateSessionId,
+  playPathDecision,
+  saveGate,
+  type GateChoice,
+} from './game/gate';
+import { CLAIMED_NAME_MESSAGE } from './game/names';
 import {
   ArcadeModifier,
   ArenaMap,
@@ -267,6 +278,31 @@ export default function App() {
     profileRef.current = profile;
   }, [profile]);
 
+  // ── The gate (F1; design §4.4) ─────────────────────────────
+  // Every play path (local match, queue, lobby create/join)
+  // stays closed until a name + colour have been ACTIVELY
+  // chosen in this browser; the choice persists across visits.
+  const [gateChoice, setGateChoice] = useState<GateChoice | null>(() =>
+    loadGate(window.localStorage)
+  );
+  const gateChoiceRef = useRef<GateChoice | null>(gateChoice);
+  const [pickSheetOpen, setPickSheetOpen] = useState(false);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
+  const pendingPlayRef = useRef<(() => void) | null>(null);
+  const sessionIdRef = useRef<string>('');
+  if (!sessionIdRef.current) {
+    sessionIdRef.current = loadOrCreateSessionId(
+      window.localStorage,
+      () =>
+        `gs-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 10)}`
+    );
+  }
+  const claimTokenFor = useCallback((handle: string): string | null => {
+    return window.localStorage.getItem(claimTokenKey(handle));
+  }, []);
+
   // Load initial profile, maps, and replays from backend
   useEffect(() => {
     fetch('/api/maps')
@@ -283,12 +319,19 @@ export default function App() {
       })
       .catch(() => {});
 
-    fetch('/api/profile/Pilot')
-      .then((r) => r.json())
-      .then((p) => {
-        if (p?.handle) setProfile(p);
-      })
-      .catch(() => {});
+    // Identity restore (F1): a returning player's chosen
+    // handle — never the shipped 'Pilot' default. With no gate
+    // choice yet, the default profile stands until the pick
+    // sheet runs.
+    const savedGate = loadGate(window.localStorage);
+    if (savedGate) {
+      fetch(`/api/profile/${encodeURIComponent(savedGate.name)}`)
+        .then((r) => r.json())
+        .then((p) => {
+          if (p?.handle) setProfile(p);
+        })
+        .catch(() => {});
+    }
 
     fetch('/api/replays')
       .then((r) => r.json())
@@ -309,6 +352,7 @@ export default function App() {
       players: st.players.map((p) => ({
         id: p.id,
         name: p.name,
+        staff: p.staff === true,
         color: p.loadout.color,
         stocks: p.stocks,
         alive: p.alive,
@@ -381,7 +425,7 @@ export default function App() {
     []
   );
 
-  const startPlayMatch = useCallback(
+  const beginLocalMatch = useCallback(
     (overrideMap?: ArenaMap, overrideMode?: GameMode, overrideAdv?: boolean) => {
       const mapUse = overrideMap ?? selectedMap;
       const modeUse = overrideMode ?? selectedMode;
@@ -408,6 +452,7 @@ export default function App() {
       const humanSeed: PlayerSeed = {
         id: 'human-1',
         name: profileRef.current.handle,
+        staff: profileRef.current.staff === true,
         isHuman: true,
         aiPolicy: 'brawler',
         team: modeUse === 'ctf' ? 1 : 0,
@@ -459,6 +504,22 @@ export default function App() {
       setShellState('playing');
     },
     [selectedMap, selectedMode, advancedPhysics, physicsPreset, arcadeModifier, rankedQueue, buildSnapshot]
+  );
+
+  // The gate (F1): Play Now is a play path — it opens only after
+  // an active name + colour choice; before that, the pick sheet
+  // runs first and the match follows on completion.
+  const startPlayMatch = useCallback(
+    (overrideMap?: ArenaMap, overrideMode?: GameMode, overrideAdv?: boolean) => {
+      if (playPathDecision(gateChoiceRef.current, 'local') !== 'allow') {
+        pendingPlayRef.current = () =>
+          beginLocalMatch(overrideMap, overrideMode, overrideAdv);
+        setPickSheetOpen(true);
+        return;
+      }
+      beginLocalMatch(overrideMap, overrideMode, overrideAdv);
+    },
+    [beginLocalMatch]
   );
 
   // Start a server-authoritative online match (plan §5): the server has
@@ -1063,7 +1124,22 @@ export default function App() {
   // queue socket becomes the match socket when a group forms.
   const handleWsMessage = useCallback(
     (msg: { type: string } & Record<string, any>) => {
-      if (msg.type === 'lobby:state' && msg.room) {
+      if (msg.type === 'lobby:error') {
+        // The server refused a join/queue (design §4.3): stop
+        // the search spinner and surface the plain reason.
+        setQueueSearching(false);
+        setQueueStatus(null);
+        setQueueJoinedAt(null);
+        if (msg.error === CLAIMED_NAME_MESSAGE) {
+          // Our saved name was claimed by someone else: the
+          // saved choice no longer works, so clear it — the
+          // next play attempt reopens the pick sheet.
+          window.localStorage.removeItem(GATE_STORAGE_KEY);
+          gateChoiceRef.current = null;
+          setGateChoice(null);
+        }
+        if (typeof msg.error === 'string') setGateNotice(msg.error);
+      } else if (msg.type === 'lobby:state' && msg.room) {
         setActiveRoom(msg.room as LobbyRoomSummary);
       } else if (msg.type === 'lobby:started') {
         // The server follows this with a match:begin per seated
@@ -1142,7 +1218,7 @@ export default function App() {
     [handleWsMessage]
   );
 
-  const connectToRoomWs = useCallback(
+  const joinRoomNow = useCallback(
     (code: string) => {
       openSocket((ws) => {
         ws.send(
@@ -1151,11 +1227,28 @@ export default function App() {
             code,
             name: profileRef.current.handle,
             color: profileRef.current.loadout.color,
+            claimToken:
+              claimTokenFor(profileRef.current.handle) ?? undefined,
+            sessionId: sessionIdRef.current || undefined,
           })
         );
       });
     },
-    [openSocket]
+    [openSocket, claimTokenFor]
+  );
+
+  // The gate (F1): joining a room is a play path — the pick
+  // sheet runs first when no active choice exists yet.
+  const connectToRoomWs = useCallback(
+    (code: string) => {
+      if (playPathDecision(gateChoiceRef.current, 'lobby-join') !== 'allow') {
+        pendingPlayRef.current = () => connectToRoomWs(code);
+        setPickSheetOpen(true);
+        return;
+      }
+      joinRoomNow(code);
+    },
+    [joinRoomNow]
   );
 
   // Spectate a room's live match (plan §7-P3): same socket, different
@@ -1179,7 +1272,7 @@ export default function App() {
   // Join the public matchmaking queue (plan §7-P3). This socket stays
   // up through the formed match: when a group forms, the server moves
   // the connection into the queue room and starts the match on it.
-  const connectQueueWs = useCallback(
+  const joinQueueNow = useCallback(
     (ranked: boolean) => {
       setQueueSearching(true);
       setQueueStatus(null);
@@ -1190,12 +1283,30 @@ export default function App() {
             type: 'queue:join',
             ranked,
             name: profileRef.current.handle,
+            color: profileRef.current.loadout.color,
             region: profileRef.current.region,
+            claimToken:
+              claimTokenFor(profileRef.current.handle) ?? undefined,
+            sessionId: sessionIdRef.current || undefined,
           })
         );
       });
     },
-    [openSocket]
+    [openSocket, claimTokenFor]
+  );
+
+  // The gate (F1): the queue is a play path — the pick sheet
+  // runs first when no active choice exists yet.
+  const connectQueueWs = useCallback(
+    (ranked: boolean) => {
+      if (playPathDecision(gateChoiceRef.current, 'queue') !== 'allow') {
+        pendingPlayRef.current = () => connectQueueWs(ranked);
+        setPickSheetOpen(true);
+        return;
+      }
+      joinQueueNow(ranked);
+    },
+    [joinQueueNow]
   );
 
   const handleCancelQueue = useCallback(() => {
@@ -1213,7 +1324,95 @@ export default function App() {
     wsRef.current?.send(JSON.stringify({ type: 'queue:startBots' }));
   }, []);
 
+  // The pick sheet's submit (F1): claim first when the toggle
+  // is on (a refusal returns the server's plain reason and the
+  // sheet stays open), then record the choice, reflect it in
+  // the profile, and run whatever play action opened the sheet.
+  const handlePickSheetSubmit = useCallback(
+    async (sub: PickSheetSubmission): Promise<string | null> => {
+      let handle = sub.name;
+      let claimed = false;
+      if (sub.claim) {
+        try {
+          const res = await fetch('/api/profile/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ handle: sub.name }),
+          });
+          const data = (await res.json()) as {
+            handle?: string;
+            claimToken?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.claimToken || !data.handle) {
+            return data.error || 'That name could not be claimed.';
+          }
+          handle = data.handle;
+          claimed = true;
+          window.localStorage.setItem(
+            claimTokenKey(handle),
+            data.claimToken
+          );
+        } catch {
+          return 'Could not reach the server to claim that name.';
+        }
+      }
+      const choice: GateChoice = {
+        name: handle,
+        color: sub.color,
+        claimed,
+        nameChosen: true,
+        colourChosen: true,
+      };
+      saveGate(window.localStorage, choice);
+      gateChoiceRef.current = choice;
+      setGateChoice(choice);
+      // Reflect the choice in the profile. For a claimed name
+      // the colour is also saved server-side (with its token),
+      // so the queue and lobbies use it; a guest's colour rides
+      // on the join messages themselves.
+      const merged: PlayerProfile = {
+        ...profileRef.current,
+        handle,
+        loadout: { ...profileRef.current.loadout, color: sub.color },
+      };
+      setProfile(merged);
+      if (claimed) {
+        try {
+          const token = claimTokenFor(handle);
+          const res = await fetch('/api/profile', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { 'x-knob-token': token } : {}),
+            },
+            body: JSON.stringify(merged),
+          });
+          const saved = (await res.json()) as PlayerProfile;
+          if (saved?.handle) setProfile(saved);
+        } catch {
+          // The local choice stands; the profile catches up on
+          // the next save.
+        }
+      }
+      setPickSheetOpen(false);
+      const run = pendingPlayRef.current;
+      pendingPlayRef.current = null;
+      if (run) run();
+      return null;
+    },
+    [claimTokenFor]
+  );
+
   const handleCreateLobby = async (opts: { isPrivate: boolean; name: string }) => {
+    // The gate (F1): creating a room is a play path too.
+    if (playPathDecision(gateChoiceRef.current, 'lobby-create') !== 'allow') {
+      pendingPlayRef.current = () => {
+        void handleCreateLobby(opts);
+      };
+      setPickSheetOpen(true);
+      return;
+    }
     const res = await fetch('/api/lobbies', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1227,9 +1426,16 @@ export default function App() {
         advancedPhysics,
         ranked: rankedQueue,
         isPrivate: opts.isPrivate,
+        claimToken: claimTokenFor(profile.handle) ?? undefined,
       }),
     });
-    const room = (await res.json()) as LobbyRoomSummary;
+    const room = (await res.json()) as LobbyRoomSummary & {
+      error?: string;
+    };
+    if (!res.ok || !room.code) {
+      setGateNotice(room.error || 'That room could not be created.');
+      return;
+    }
     setActiveRoom(room);
     connectToRoomWs(room.code);
   };
@@ -1455,6 +1661,21 @@ export default function App() {
           }}
           onClose={() => setLobbyOpen(false)}
         />
+      )}
+
+      {pickSheetOpen && <PickSheet onSubmit={handlePickSheetSubmit} />}
+
+      {gateNotice && !pickSheetOpen && (
+        <div className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-lg border border-[#FF4D3D]/60 bg-[#141B2A] px-4 py-3 text-sm text-slate-100 shadow-2xl">
+          <span className="flex-1">{gateNotice}</span>
+          <button
+            type="button"
+            onClick={() => setGateNotice(null)}
+            className="font-semibold text-white underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {studioOpen && (

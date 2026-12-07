@@ -1,0 +1,1 @@
+{"comment":"Server-side staff allowlist (design addendum A.1): exact claimed handles that may carry the [KNOB] tag. Matching is exact after zero-width stripping — case, spacing and punctuation all count. Entry #1 is Kev's handle; he claims it himself. Edit this file and restart knob.service to change the list; never trust a client-supplied staff claim.","handles":["[KNOB] God"]}

@@ -11,6 +11,16 @@ import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
 import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
 import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
 import { mergeClientProfilePost, SERVER_REGION } from './src/game/profile';
+import {
+  CLAIMED_NAME_MESSAGE,
+  PERSONAL_COLORS,
+  displayNameFor,
+  findHandleKey,
+  isStaffHandle,
+  validatePlayerName,
+  type NameVerdict,
+} from './src/game/names';
+import { fileURLToPath } from 'node:url';
 import { RankingDb } from './src/game/rankingdb';
 import {
   PLACEMENT_MATCHES,
@@ -20,7 +30,7 @@ import {
   softResetMmr,
   summarizeHandle,
 } from './src/game/ranking';
-import { ArenaMap, LobbyRoomSummary, PlayerProfile, ReplayClip, ReplayFrame, ServerReplaySummary } from './src/game/types';
+import { ArenaMap, LobbyPlayer, LobbyRoomSummary, PlayerProfile, ReplayClip, ReplayFrame, ServerReplaySummary } from './src/game/types';
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_FILE = path.resolve(process.cwd(), '.knob_store.json');
@@ -103,6 +113,72 @@ function persistProfile(handle: string): void {
 function persistSecret(handle: string): void {
   const s = store.profileSecrets[handle];
   if (s) rankingDb.saveSecret(handle, s);
+}
+
+// [KNOB] staff allowlist (design addendum A.1): exact claimed
+// handles allowed to carry the tag. Loaded once at boot from
+// staff-allowlist.json beside server.ts (override the path with
+// KNOB_STAFF_ALLOWLIST_FILE); a missing or malformed file means
+// NO staff handles — the tag stays refused for everyone.
+const STAFF_ALLOWLIST: string[] = (() => {
+  try {
+    const file =
+      process.env.KNOB_STAFF_ALLOWLIST_FILE ||
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        'staff-allowlist.json'
+      );
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      handles?: unknown;
+    };
+    return Array.isArray(parsed.handles)
+      ? parsed.handles.filter(
+          (h): h is string => typeof h === 'string'
+        )
+      : [];
+  } catch {
+    return [];
+  }
+})();
+
+/** The canonical (first-seen casing) key for a handle, if any. */
+function canonicalHandle(handle: string): string | null {
+  return findHandleKey(store.profiles, handle);
+}
+
+function isClaimedHandle(handle: string): boolean {
+  const canon = canonicalHandle(handle) ?? handle;
+  return Boolean(store.profileSecrets[canon]);
+}
+
+/** Server-attested staff flag: allowlisted AND claimed. Computed
+ *  at serve time, never stored, never trusted from a client. */
+function staffFlagFor(handle: string): boolean {
+  const canon = canonicalHandle(handle) ?? handle;
+  return isStaffHandle(
+    canon,
+    Boolean(store.profileSecrets[canon]),
+    STAFF_ALLOWLIST
+  );
+}
+
+/** Verify a presented claim token against a handle's secret. */
+function claimTokenValid(handle: string, presented: unknown): boolean {
+  if (typeof presented !== 'string' || !presented) return false;
+  const canon = canonicalHandle(handle) ?? handle;
+  const secret = store.profileSecrets[canon];
+  return Boolean(secret) && hashClaimToken(presented) === secret;
+}
+
+/** Validate a name for pick/claim (design §4.3 + A.1): an
+ *  existing profile's canonical casing is what gets validated,
+ *  so a case-variant of a real handle resolves to it instead of
+ *  failing (or worse, shadowing it). */
+function nameVerdictFor(raw: string): NameVerdict {
+  const canon = canonicalHandle(raw);
+  return validatePlayerName(canon ?? raw, {
+    staffAllowlist: STAFF_ALLOWLIST,
+  });
 }
 
 function getOrCreateProfile(handle: string): PlayerProfile {
@@ -535,6 +611,24 @@ function formQueuedMatch(group: QueueEntry[]): void {
   while (lobbies.has(code)) {
     code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
   }
+  // Guest display suffixes are assigned as the room forms: the
+  // first Pax keeps the plain name, the second shows "Pax (2)"
+  // (design §4.3) — identity names stay unsuffixed underneath.
+  const takenDisplays: string[] = [];
+  const formedPlayers: LobbyPlayer[] = group.map((e) => {
+    const displayName = displayNameFor(e.displayName ?? e.handle, takenDisplays);
+    takenDisplays.push(displayName);
+    return {
+      id: e.connId,
+      name: e.handle,
+      displayName,
+      color: e.color,
+      ready: true,
+      claimed: e.claimed === true,
+      sessionId: e.sessionId,
+      staff: e.staff === true,
+    };
+  });
   const room: LobbyRoomSummary = {
     code,
     name: ranked ? 'Ranked Queue — Classic' : 'Quick Play — Arcade',
@@ -549,12 +643,7 @@ function formQueuedMatch(group: QueueEntry[]): void {
     playerCount: group.length,
     maxPlayers: 4,
     isPrivate: false,
-    players: group.map((e) => ({
-      id: e.connId,
-      name: e.handle,
-      color: e.color,
-      ready: true,
-    })),
+    players: formedPlayers,
     chat: [
       {
         id: `q-${Date.now()}`,
@@ -642,8 +731,9 @@ async function startServer() {
   });
 
   app.get('/api/profile/:handle', (req, res) => {
-    const profile = getOrCreateProfile(req.params.handle);
-    res.json(profile);
+    const canon = canonicalHandle(req.params.handle) ?? req.params.handle;
+    const profile = getOrCreateProfile(canon);
+    res.json({ ...profile, staff: staffFlagFor(profile.handle) });
   });
 
   // Claim a handle (plan §6 identity): the first client to claim a
@@ -651,11 +741,22 @@ async function startServer() {
   // afterwards. The token is returned exactly once, here or on the
   // first profile post for an unclaimed handle.
   app.post('/api/profile/claim', (req, res) => {
-    const handle = String((req.body as { handle?: string })?.handle ?? '').trim();
-    if (!handle) {
-      res.status(400).json({ error: 'Handle required' });
+    const raw = String((req.body as { handle?: string })?.handle ?? '');
+    // Name rules at claim time (design §4.3 + A.1): length,
+    // profanity, and the [KNOB] reservation — a refused claim
+    // creates nothing, so the handle stays exactly as available
+    // as it was before the attempt.
+    const verdict = nameVerdictFor(raw);
+    if (!verdict.ok) {
+      res
+        .status(verdict.reason === 'staff' ? 403 : 400)
+        .json({ error: verdict.message });
       return;
     }
+    // Claiming adopts the handle's existing profile bucket as-is
+    // (design §4.3): a guest's accumulated record under this name
+    // becomes the claimant's, first-seen casing preserved.
+    const handle = canonicalHandle(raw) ?? verdict.name;
     if (store.profileSecrets[handle]) {
       res.status(409).json({ error: 'Handle already claimed' });
       return;
@@ -678,7 +779,16 @@ async function startServer() {
       res.status(400).json({ error: 'Handle required' });
       return;
     }
-    const handle = incoming.handle;
+    // Name rules apply to profile writes too (design §4.3): this
+    // endpoint auto-claims on first write, so it is a claim path.
+    const verdict = nameVerdictFor(String(incoming.handle));
+    if (!verdict.ok) {
+      res
+        .status(verdict.reason === 'staff' ? 403 : 400)
+        .json({ error: verdict.message });
+      return;
+    }
+    const handle = canonicalHandle(String(incoming.handle)) ?? verdict.name;
     const current = getOrCreateProfile(handle);
     const presented =
       (typeof req.header('x-knob-token') === 'string' && req.header('x-knob-token')) ||
@@ -708,7 +818,8 @@ async function startServer() {
     saveStore(store);
     persistProfile(updated.handle);
     persistSecret(updated.handle);
-    res.json(newClaimToken ? { ...updated, claimToken: newClaimToken } : updated);
+    const out = { ...updated, staff: staffFlagFor(updated.handle) };
+    res.json(newClaimToken ? { ...out, claimToken: newClaimToken } : out);
   });
 
   // Ranking board (plan §6): a pure derivation from the recorded
@@ -719,13 +830,19 @@ async function startServer() {
     const weeklyMap = getWeeklyRankedMap();
     const handle =
       typeof req.query.handle === 'string' ? req.query.handle : null;
+    const withStaff = <T extends { handle: string }>(
+      entry: T
+    ): T & { staff: boolean } => ({
+      ...entry,
+      staff: staffFlagFor(entry.handle),
+    });
     res.json({
       season: seasonNow,
       placementMatches: PLACEMENT_MATCHES,
-      global: buildGlobalBoard(matches, seasonNow),
+      global: buildGlobalBoard(matches, seasonNow).map(withStaff),
       weekly: {
         mapName: weeklyMap.name,
-        entries: buildWeeklyBoard(matches, weeklyMap.name),
+        entries: buildWeeklyBoard(matches, weeklyMap.name).map(withStaff),
       },
       self: handle ? summarizeHandle(matches, seasonNow, handle) : null,
     });
@@ -840,12 +957,29 @@ async function startServer() {
   });
 
   app.post('/api/lobbies', (req, res) => {
-    const body = req.body as Partial<LobbyRoomSummary>;
+    const body = req.body as Partial<LobbyRoomSummary> & {
+      claimToken?: string;
+    };
+    // The host's name passes the same rules as every entry point
+    // (design §4.3): a claimed name demands its token here too.
+    const verdict = nameVerdictFor(String(body.host || ''));
+    if (!verdict.ok) {
+      res
+        .status(verdict.reason === 'staff' ? 403 : 400)
+        .json({ error: verdict.message });
+      return;
+    }
+    const hostName = canonicalHandle(String(body.host || '')) ?? verdict.name;
+    const hostClaimed = isClaimedHandle(hostName);
+    if (hostClaimed && !claimTokenValid(hostName, body.claimToken)) {
+      res.status(400).json({ error: CLAIMED_NAME_MESSAGE });
+      return;
+    }
     const code = `KNOB-${Math.floor(1000 + Math.random() * 9000)}`;
     const room: LobbyRoomSummary = {
       code,
-      name: (body.name || `${body.host || 'Pilot'}'s Room`).slice(0, 40),
-      host: body.host || 'Pilot',
+      name: (body.name || `${hostName}'s Room`).slice(0, 40),
+      host: hostName,
       region: SERVER_REGION,
       skillRange: body.ranked ? 'Skill Matched' : 'Open / Casual',
       mode: body.mode || 'classic',
@@ -856,7 +990,7 @@ async function startServer() {
       playerCount: 1,
       maxPlayers: 4,
       isPrivate: Boolean(body.isPrivate),
-      players: [{ id: `host-${Date.now()}`, name: body.host || 'Pilot', color: '#F59E0B', ready: true }],
+      players: [{ id: `host-${Date.now()}`, name: hostName, displayName: hostName, color: '#F59E0B', ready: true, claimed: hostClaimed, staff: staffFlagFor(hostName) }],
       chat: [{ id: `init-${Date.now()}`, sender: 'System', text: `Room ${code} created.`, time: new Date().toTimeString().slice(0, 5) }],
     };
     lobbies.set(code, room);
@@ -934,8 +1068,38 @@ async function startServer() {
 
       if (msg.type === 'lobby:join') {
         const code = String(msg.code || '').toUpperCase();
-        const name = String(msg.name || 'Pilot').slice(0, 20);
-        const color = String(msg.color || '#F59E0B');
+        // Name rules at the door (design §4.3): validated, never
+        // sliced into validity; a claimed name demands its token
+        // before the connection is attached to the room at all.
+        const verdict = nameVerdictFor(String(msg.name || ''));
+        if (!verdict.ok) {
+          ws.send(
+            JSON.stringify({ type: 'lobby:error', error: verdict.message })
+          );
+          return;
+        }
+        const name = canonicalHandle(verdict.name) ?? verdict.name;
+        const claimed = isClaimedHandle(name);
+        if (claimed && !claimTokenValid(name, msg.claimToken)) {
+          ws.send(
+            JSON.stringify({
+              type: 'lobby:error',
+              error: CLAIMED_NAME_MESSAGE,
+            })
+          );
+          return;
+        }
+        const profile = getOrCreateProfile(name);
+        const requestedColor = String(msg.color || '');
+        const color = claimed
+          ? profile.loadout.color
+          : (PERSONAL_COLORS as readonly string[]).includes(requestedColor)
+            ? requestedColor
+            : profile.loadout.color;
+        const sessionId =
+          typeof msg.sessionId === 'string' && msg.sessionId
+            ? msg.sessionId
+            : undefined;
         meta.roomCode = code;
         meta.playerName = name;
 
@@ -944,21 +1108,51 @@ async function startServer() {
           const placeholderIdx = room.players.findIndex(
             (p) => p.id.startsWith('host-') || p.id.startsWith('mm-')
           );
-          if (placeholderIdx >= 0 && room.players[placeholderIdx].name === name) {
-            room.players[placeholderIdx] = { id: meta.playerId, name, color, ready: true };
+          const replacingPlaceholder =
+            placeholderIdx >= 0 &&
+            room.players[placeholderIdx].name === name;
+          // Display suffixes (design §4.3): the taken list is the
+          // room's other players — never the joiner themselves,
+          // never the placeholder they are about to replace.
+          const taken = room.players
+            .filter(
+              (p, i) =>
+                p.id !== meta.playerId &&
+                !(replacingPlaceholder && i === placeholderIdx)
+            )
+            .map((p) => p.displayName ?? p.name);
+          const identity = {
+            name,
+            displayName: displayNameFor(name, taken),
+            color,
+            ready: true,
+            claimed,
+            sessionId,
+            staff: staffFlagFor(name),
+          };
+          if (replacingPlaceholder) {
+            room.players[placeholderIdx] = { id: meta.playerId, ...identity };
           } else if (!room.players.some((p) => p.id === meta.playerId)) {
             if (room.players.length < room.maxPlayers) {
-              room.players.push({ id: meta.playerId, name, color, ready: true });
+              room.players.push({ id: meta.playerId, ...identity });
             }
+          } else {
+            const self = room.players.find((p) => p.id === meta.playerId);
+            if (self) Object.assign(self, identity);
           }
           room.playerCount = room.players.length;
           ws.send(JSON.stringify({ type: 'lobby:state', room, selfId: meta.playerId }));
           broadcastRoom(code, { type: 'lobby:state', room }, ws);
           // Rejoining while a match is live reclaims the seat (the AI
-          // has been holding it since the grace period expired).
+          // has been holding it since the grace period expired) —
+          // claimed seats only with the token verified above, guest
+          // seats only from the same browser session (design §4.3).
           const live = roomMatches.get(code);
           if (live) {
-            const seat = live.match.rebindSeat(name, meta.playerId);
+            const seat = live.match.rebindSeat(name, meta.playerId, {
+              tokenValid: claimed,
+              sessionId,
+            });
             if (seat) sendMatchBegin(code, live, meta.playerId, seat.stateId, true);
           }
         } else {
@@ -980,9 +1174,14 @@ async function startServer() {
         const entry = {
           id: `c-${Date.now()}`,
           sender: meta.playerName,
-          text: flagged ? `${clean} (moderated)` : clean,
+          // Masked words become exactly **** and nothing else is
+          // added (design A.2 — the old " (moderated)" suffix is gone).
+          text: clean,
           time: new Date().toTimeString().slice(0, 5),
           spectator: meta.spectating,
+          staff:
+            room.players.find((p) => p.id === meta.playerId)?.staff ===
+            true,
         };
         room.chat.push(entry);
         if (room.chat.length > 30) room.chat.shift();
@@ -1028,17 +1227,54 @@ async function startServer() {
           );
         }
       } else if (msg.type === 'queue:join') {
-        // Public matchmaking (plan §7-P3). MMR and colour come from
-        // the server's own profile for the handle — the client only
-        // says who it is and which pool it wants.
-        const handle = String(msg.name || meta.playerName || 'Pilot').slice(0, 20);
+        // Public matchmaking (plan §7-P3). MMR comes from the
+        // server's own profile for the handle — the client only
+        // says who it is and which pool it wants. Name rules apply
+        // here too (design §4.3): validated, never sliced into
+        // validity, and a claimed handle demands its token.
+        const verdict = nameVerdictFor(
+          String(msg.name || meta.playerName || '')
+        );
+        if (!verdict.ok) {
+          ws.send(
+            JSON.stringify({ type: 'lobby:error', error: verdict.message })
+          );
+          return;
+        }
+        const handle = canonicalHandle(verdict.name) ?? verdict.name;
+        const claimed = isClaimedHandle(handle);
+        if (claimed && !claimTokenValid(handle, msg.claimToken)) {
+          ws.send(
+            JSON.stringify({
+              type: 'lobby:error',
+              error: CLAIMED_NAME_MESSAGE,
+            })
+          );
+          return;
+        }
         const ranked = msg.ranked === true;
         meta.playerName = handle;
         const profile = getOrCreateProfile(handle);
+        // Colour: a claimed profile's colour is its stored loadout;
+        // a guest's is the colour they picked at the gate (checked
+        // against the personal set), falling back to the profile.
+        const requestedColor = String(msg.color || '');
+        const color = claimed
+          ? profile.loadout.color
+          : (PERSONAL_COLORS as readonly string[]).includes(requestedColor)
+            ? requestedColor
+            : profile.loadout.color;
         matchmaking.join({
           connId: meta.playerId,
           handle,
-          color: profile.loadout.color,
+          displayName: handle,
+          claimed,
+          sessionId:
+            typeof msg.sessionId === 'string' && msg.sessionId
+              ? msg.sessionId
+              : undefined,
+          staff: staffFlagFor(handle),
+          color,
           mmr: profile.mmr,
           ranked,
           region: profile.region,

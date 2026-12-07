@@ -50,3 +50,41 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #3b4968;
 }
+
+/* [KNOB] staff tag (design A.1): a soft, slowly pulsing glow in
+   the wordmark red around the bracketed tag only — the rest of
+   the name renders as an ordinary player name. Driven by the
+   server-attested staff flag (StaffName component), never by
+   name text alone. Settles to a static glow under reduced
+   motion. */
+.knob-staff-tag {
+  color: #ffb3ab;
+  font-weight: 700;
+  text-shadow:
+    0 0 6px rgba(255, 77, 61, 0.85),
+    0 0 14px rgba(255, 77, 61, 0.45);
+  animation: knob-staff-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes knob-staff-pulse {
+  0%,
+  100% {
+    text-shadow:
+      0 0 5px rgba(255, 77, 61, 0.65),
+      0 0 11px rgba(255, 77, 61, 0.35);
+  }
+  50% {
+    text-shadow:
+      0 0 9px rgba(255, 77, 61, 1),
+      0 0 20px rgba(255, 77, 61, 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knob-staff-tag {
+    animation: none;
+    text-shadow:
+      0 0 7px rgba(255, 77, 61, 0.8),
+      0 0 15px rgba(255, 77, 61, 0.45);
+  }
+}

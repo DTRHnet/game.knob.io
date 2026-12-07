@@ -64,6 +64,14 @@ export interface RoomSeat {
   /** Id of the WebSocket connection currently driving the seat. */
   connId: string;
   name: string;
+  /** Display name (identity name + guest-duplicate suffix). */
+  displayName: string;
+  /** True when the seat's name is a claimed profile. */
+  claimed: boolean;
+  /** Browser session that created a guest seat (rebind proof). */
+  sessionId?: string;
+  /** Server-attested staff flag (design A.1). */
+  staff: boolean;
   connected: boolean;
   disconnectedAt: number | null;
   lastInput: PlayerInput;
@@ -136,6 +144,10 @@ export class RoomMatch {
         stateId: p.id,
         connId: p.id,
         name: p.name,
+        displayName: p.displayName ?? p.name,
+        claimed: p.claimed === true,
+        sessionId: p.sessionId,
+        staff: p.staff === true,
         connected,
         disconnectedAt: connected ? null : 0,
         lastInput: EMPTY_INPUT,
@@ -143,7 +155,8 @@ export class RoomMatch {
       });
       seeds.push({
         id: p.id,
-        name: p.name,
+        name: p.displayName ?? p.name,
+        staff: p.staff === true,
         isHuman: true,
         aiPolicy: 'brawler',
         team: mode === 'ctf' ? 1 : 0,
@@ -215,13 +228,32 @@ export class RoomMatch {
   }
 
   /**
-   * A rejoining player (new connection, same display name) reclaims a
-   * disconnected seat. Returns the seat's state id for match:begin, or
-   * null when there is nothing to reclaim.
+   * A rejoining player reclaims a disconnected seat. Returns the
+   * seat for match:begin, or null when there is nothing to reclaim.
+   *
+   * Identity proof (design §4.3 — the F1 fix for the old name-only
+   * rebind): a seat created for a CLAIMED profile rebinds only
+   * when the caller presents proof.tokenValid (the server verified
+   * the claim token for this connection); a GUEST seat rebinds
+   * only from the same browser session (proof.sessionId matches
+   * the one the seat was created with); a legacy seat (created
+   * before identity flags existed, so it carries neither) keeps
+   * the historical name-only behaviour.
    */
-  rebindSeat(name: string, newConnId: string): RoomSeat | null {
+  rebindSeat(
+    name: string,
+    newConnId: string,
+    proof: { tokenValid?: boolean; sessionId?: string } = {}
+  ): RoomSeat | null {
     const seat = this.seats.find((s) => s.name === name && !s.connected);
     if (!seat) return null;
+    if (seat.claimed) {
+      if (proof.tokenValid !== true) return null;
+    } else if (seat.sessionId) {
+      if (!proof.sessionId || proof.sessionId !== seat.sessionId) {
+        return null;
+      }
+    }
     seat.connId = newConnId;
     seat.connected = true;
     seat.disconnectedAt = null;

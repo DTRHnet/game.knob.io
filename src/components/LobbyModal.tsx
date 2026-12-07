@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { StaffName } from './StaffName';
 import {
   ArcadeModifier,
   ArenaMap,
@@ -467,7 +468,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                           className="w-2.5 h-2.5 rounded-full"
                           style={{ backgroundColor: rp.color }}
                         />
-                        <span className="text-slate-100 font-medium">{rp.name}</span>
+                        <span className="text-slate-100 font-medium"><StaffName name={rp.displayName ?? rp.name} staff={rp.staff} /></span>
                       </div>
                       {rp.name !== profile.handle && (
                         <div className="flex items-center gap-2">
@@ -496,7 +497,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                   {activeRoom.chat.map((c) => (
                     <div key={c.id} className="text-slate-300">
                       <span className="text-slate-500 font-mono mr-1.5">{c.time}</span>
-                      <strong className="text-white mr-1">{c.sender}:</strong>
+                      <strong className="text-white mr-1"><StaffName name={c.sender} staff={c.staff} />:</strong>
                       {c.spectator && (
                         <span className="text-cyan-300 text-[10px] font-semibold mr-1">
                           watching

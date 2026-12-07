@@ -25,6 +25,15 @@ export interface QueueEntry {
   /** Id of the WebSocket connection that queued (the seat id if formed). */
   connId: string;
   handle: string;
+  /** Display name at queue time (suffixing happens when the room
+   *  forms — design §4.3). */
+  displayName?: string;
+  /** True when the handle is a claimed (token-verified) profile. */
+  claimed?: boolean;
+  /** Browser session of a guest entry (rebind proof). */
+  sessionId?: string;
+  /** Server-attested staff flag (design A.1). */
+  staff?: boolean;
   color: string;
   /** Server-side MMR at join time (never client-reported). */
   mmr: number;

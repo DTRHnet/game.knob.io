@@ -338,6 +338,8 @@ export interface TrailPoint {
 export interface PlayerState {
   id: string;
   name: string;
+  /** Server-attested staff flag (design A.1), from the seed. */
+  staff: boolean;
   isHuman: boolean;
   aiPolicy: AIPolicy;
   team: 0 | 1 | 2;
@@ -559,6 +561,9 @@ export interface MapStatRecord {
 export interface PlayerProfile {
   id: string;
   handle: string;
+  /** Server-attested staff flag (design A.1): present only on a
+   *  verified claimed profile whose handle is allowlisted. */
+  staff?: boolean;
   region: string;
   mmr: number;
   tier: RankTier;
@@ -572,6 +577,24 @@ export interface PlayerProfile {
   casualWins: number;
   loadout: CosmeticLoadout;
   mapStats: Record<string, MapStatRecord>;
+}
+
+export interface LobbyPlayer {
+  id: string;
+  /** Identity name (the profile handle). Records key on this. */
+  name: string;
+  /** What nameplates and lists show: the identity name, plus a
+   *  " (2)"-style suffix when another guest in the room shares
+   *  it (design §4.3). Falls back to `name` when absent. */
+  displayName?: string;
+  color: string;
+  ready: boolean;
+  /** True when the seat's name is a claimed (token-backed) profile. */
+  claimed?: boolean;
+  /** The browser session that created a guest seat (rebind proof). */
+  sessionId?: string;
+  /** Server-attested staff flag (design A.1) — drives the glow. */
+  staff?: boolean;
 }
 
 export interface LobbyRoomSummary {
@@ -588,7 +611,7 @@ export interface LobbyRoomSummary {
   playerCount: number;
   maxPlayers: number;
   isPrivate: boolean;
-  players: Array<{ id: string; name: string; color: string; ready: boolean }>;
+  players: LobbyPlayer[];
   chat: Array<{
     id: string;
     sender: string;
@@ -596,6 +619,8 @@ export interface LobbyRoomSummary {
     time: string;
     /** True when the sender was spectating the room (2026-12-05). */
     spectator?: boolean;
+    /** Server-attested staff flag for the sender (design A.1). */
+    staff?: boolean;
   }>;
   /** Decoration added by GET /api/lobbies (plan §7-P3): a match is
    *  running in this room right now, so it can be spectated. */
