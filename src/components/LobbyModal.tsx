@@ -10,6 +10,7 @@ import {
 } from '../game/types';
 import { generateProceduralMap } from '../game/maps';
 import { CASUAL_SOLO_WAIT_MS } from '../game/matchmaking';
+import { RankLegend, RankSummary } from './RankLine';
 
 /** Seconds a solo waiter must wait before the start-with-bots hatch shows. */
 const BOT_START_WAIT_SEC = Math.floor(CASUAL_SOLO_WAIT_MS / 1000);
@@ -128,9 +129,10 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
               Lobbies, Modes & Matchmaking
             </h2>
             <p className="text-xs text-slate-400">
-              {profile.region} · {profile.tier} ({profile.mmr} MMR) ·{' '}
+              {profile.region} · <RankSummary tier={profile.tier} mmr={profile.mmr} /> ·{' '}
               {wsConnected ? 'Live Room Socket Connected' : 'Local / Bot Ready'}
             </p>
+            <RankLegend className="mt-0.5 text-[11px] text-slate-500" />
           </div>
           <button
             type="button"
@@ -197,6 +199,33 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                 ))}
               </div>
 
+              <div
+                data-testid="queue-rules"
+                className="mt-3 rounded-lg border border-white/8 bg-[#0E131E] px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-400"
+              >
+                {rankedQueue ? (
+                  <p>
+                    <strong className="text-slate-200">Ranked Ladder:</strong>{' '}
+                    Find Match plays Classic Knockout on Glacier Spire. You
+                    place after 5 rated matches — a match needs at least 2
+                    humans to be rated, so if you are alone, bots fill the
+                    seats and it isn&apos;t rated.
+                  </p>
+                ) : (
+                  <p>
+                    <strong className="text-slate-200">Quick Play:</strong>{' '}
+                    Find Match plays Arcade on Factory Belts — no rating at
+                    stake. A match forms as soon as one other player is
+                    waiting, or against bots after a short wait.
+                  </p>
+                )}
+                <p className="mt-1">
+                  The mode, map and physics picked here apply to Play Now and
+                  to rooms you host — the public queue always uses the fixed
+                  rules above.
+                </p>
+              </div>
+
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#0E131E] border border-white/8 px-3.5 py-2.5">
                 <label className="flex items-center gap-2.5 text-xs text-slate-200 cursor-pointer">
                   <input
@@ -212,6 +241,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                 </label>
 
                 {selectedMode === 'arcade' && (
+                  <span className="flex items-center gap-2">
                   <select
                     aria-label="Arcade Modifier"
                     value={arcadeModifier}
@@ -223,11 +253,28 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                     <option value="heavy_clash">Modifier: Heavy Clash</option>
                     <option value="hyper_bounce">Modifier: Hyper Bounce</option>
                   </select>
+                    <span
+                      data-testid="local-only-modifier"
+                      title="Arcade modifiers apply in local Play Now matches — online matches use the standard modifier."
+                      className="whitespace-nowrap rounded border border-amber-300/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300"
+                    >
+                      Play Now only
+                    </span>
+                  </span>
                 )}
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0E131E] border border-white/8 px-3.5 py-2">
-                <span className="text-xs font-semibold text-slate-300">Physics Preset</span>
+                <span className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-300">Physics Preset</span>
+                  <span
+                    data-testid="local-only-preset"
+                    title="Physics presets apply in local Play Now matches — online matches use each map's own physics."
+                    className="whitespace-nowrap rounded border border-amber-300/30 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300"
+                  >
+                    Play Now only
+                  </span>
+                </span>
                 <div className="flex flex-wrap items-center gap-1">
                   {(
                     [
@@ -337,6 +384,10 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                   Generate Hybrid Seed
                 </button>
               </div>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Seed arenas play locally in Play Now — they aren&apos;t
+                uploaded, so online rooms use the listed arenas.
+              </p>
             </div>
           </div>
 
@@ -399,7 +450,11 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
 
             {/* Create or Join Private Room */}
             <div className="rounded-lg bg-[#0E131E] border border-white/8 p-3.5 flex flex-col gap-2.5">
-              <div className="text-xs font-semibold text-slate-200">Private & Public Rooms</div>
+              <div className="text-xs font-semibold text-slate-200">Private Rooms</div>
+              <p className="-mt-1 text-[11px] text-slate-500">
+                Rooms are invite-only — share the code to fill them. Public
+                matches come from Find Match and the Open Lobbies list below.
+              </p>
               <div className="flex gap-2">
                 <input
                   type="text"

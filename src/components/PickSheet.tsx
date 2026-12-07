@@ -223,9 +223,9 @@ export const PickSheet: React.FC<{
 
         {!loginMode && (
           <p className="mt-2 text-xs leading-relaxed text-slate-400">
-            In Team Deathmatch the tip of your weapon wears your
-            team&apos;s colour; your knob&apos;s colour is always
-            yours.
+            Team play is on the roadmap — when it lands, the tip of
+            your weapon will wear your team&apos;s colour; your
+            knob&apos;s colour is always yours.
           </p>
         )}
 

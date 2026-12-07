@@ -17,6 +17,12 @@ import {
 import { MapEditor } from './MapEditor';
 import { SERVER_LOCATION, SERVER_REGION } from '../game/profile';
 import { yourMapRows } from '../game/mapstats';
+import {
+  RANK_TIER_BANDS,
+  formatBandRange,
+  formatRankBand,
+} from '../game/ranks';
+import { RankLegend } from './RankLine';
 
 export type StudioTab = 'editor' | 'profile' | 'replays' | 'rankings';
 
@@ -708,6 +714,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                   <div className="flex items-center justify-between pt-1">
                     <div className="text-xs text-slate-300">
                       Rank: <strong className="text-amber-300">{profile.tier}</strong> ·{' '}
+                      <span>{formatRankBand(profile.mmr)} band</span> ·{' '}
                       <span className="font-mono tabular-nums">{profile.mmr} MMR</span> ·{' '}
                       {profile.season}
                     </div>
@@ -725,6 +732,29 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                     >
                       Save Profile
                     </button>
+                  </div>
+                  <div className="mt-3 rounded-lg border border-white/8 bg-[#0E131E] px-3.5 py-3">
+                    <div className="mb-2 text-[11px] font-semibold text-slate-300">
+                      Rank tiers — your band is highlighted
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                      {RANK_TIER_BANDS.map((b) => (
+                        <div
+                          key={b.tier}
+                          className={`flex items-center justify-between rounded-md px-2 py-1 text-[11px] ${
+                            b.tier === profile.tier
+                              ? 'border border-amber-300/40 bg-amber-300/10 text-amber-200'
+                              : 'bg-[#141B29] text-slate-300'
+                          }`}
+                        >
+                          <span className="font-semibold">{b.tier}</span>
+                          <span className="tabular-nums text-slate-400">
+                            {formatBandRange(b)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <RankLegend className="mt-2 text-[11px] text-slate-500" />
                   </div>
                   {profileNotice && (
                     <div className="text-xs text-emerald-400">{profileNotice}</div>
@@ -943,6 +973,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                   the global board.
                 </p>
               </div>
+              <RankLegend className="-mt-4 text-[11px] text-slate-500" />
 
               {boardError && (
                 <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4 text-sm text-slate-300">
