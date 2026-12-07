@@ -116,7 +116,11 @@ removed from the manifest, the lockfile, and the deployed
   recovers the handle via rotation, a guest stays a guest, no
   token in localStorage, no JWT in the Data module.
 - Home build: production deploy verified (health, fonts local,
-  pick-sheet flow, local match, clean console).
+  pick-sheet flow, local match, clean console) — 9/9. One deploy
+  catch worth remembering: the font files first landed in the
+  deployed dist with mode 660 root, which the knob service user
+  cannot read (HTTP 500 on /fonts/*); shipped files must be
+  world-readable in the deploy copy.
 
 ## Still blocked on the real game ID
 
