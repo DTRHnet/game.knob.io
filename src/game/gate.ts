@@ -17,6 +17,7 @@ import {
   validatePlayerName,
   type NameRuleOptions,
 } from './names';
+import type { PlayerProfile } from './types';
 
 export const GATE_STORAGE_KEY = 'knob.gate.v1';
 export const GUEST_SESSION_KEY = 'knob.session.v1';
@@ -83,6 +84,28 @@ export function gateSatisfied(
     return false;
   }
   return validatePlayerName(choice.name, options).ok;
+}
+
+/**
+ * The profile a gate choice produces locally: the chosen handle
+ * and colour laid over the current profile, everything else
+ * preserved. The pick-sheet submit applies this to BOTH the
+ * profile state and its synchronous ref mirror before running
+ * the pending play path: match seeding reads the ref, which
+ * otherwise only syncs in an effect after the next render — the
+ * lag that seeded a first-run player's local seat with the
+ * shipped 'Pilot' default while netplay (which joins after the
+ * render) carried the real name (CG-ONB bug).
+ */
+export function applyGateChoiceToProfile(
+  profile: PlayerProfile,
+  choice: GateChoice
+): PlayerProfile {
+  return {
+    ...profile,
+    handle: choice.name,
+    loadout: { ...profile.loadout, color: choice.color },
+  };
 }
 
 export type PlayPath = 'local' | 'queue' | 'lobby-create' | 'lobby-join';

@@ -1,6 +1,8 @@
 import React from 'react';
 import { GameMode, PlayerProfile } from '../game/types';
+import { GOAL_LINE, TOUCH_LEGEND } from '../game/onboarding';
 import { StaffName } from './StaffName';
+import { useMobileControls } from './useMobileControls';
 
 interface TitleScreenProps {
   profile: PlayerProfile;
@@ -29,6 +31,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenLobbies,
   onOpenStudio,
 }) => {
+  const touchClient = useMobileControls();
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none select-none">
       {/* Left calm negative-space gradient scrim so typography has >= 4.5:1 contrast over the live physics showcase */}
@@ -89,6 +92,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <span>{advancedPhysics ? 'Advanced Physics On' : 'Classic Physics'}</span>
           </div>
 
+          {/* CG-ONB: the goal, stated — the audit found a stranger
+              had to infer it from the mode name alone. */}
+          <p
+            data-testid="goal-line"
+            className="text-base sm:text-lg font-semibold text-white max-w-md leading-snug"
+          >
+            {GOAL_LINE}
+          </p>
+
           {/* Exactly <= 3 clean menu actions */}
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
@@ -122,7 +134,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Single flat borderless control hint in bottom safe margin */}
       <div className="relative z-10 px-6 sm:px-12 lg:px-16 pb-5 text-xs text-slate-400 font-mono tracking-tight">
-        WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X Heavy · E Emote
+        {touchClient
+          ? TOUCH_LEGEND
+          : 'WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X Heavy · E Emote'}
       </div>
     </div>
   );

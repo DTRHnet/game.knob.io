@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArcadeModifier, GameMode, PlayerState } from '../game/types';
 import { TouchJoysticks } from './TouchJoysticks';
 import { StaffName } from './StaffName';
+import { OBJECTIVE_STRIP_TEXT } from '../game/onboarding';
 
 export interface HudSnapshot {
   timeRemaining: number;
@@ -42,6 +43,9 @@ interface GameHudProps {
   onToggleSpectatorCam: () => void;
   onToggleTouchControls: () => void;
   /** Net-play debug (plan \u00a74.7): shown only in an online match. */
+  /** CG-ONB: the first-match objective strip (App owns the
+   *  once-per-profile timing; the HUD only renders it). */
+  showObjectiveStrip?: boolean;
   netActive?: boolean;
   showNetDebug?: boolean;
   onToggleNetDebug?: () => void;
@@ -90,6 +94,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTouchAnalog,
   chatMessages,
   onSendChat,
+  showObjectiveStrip,
 }) => {
   const [chatText, setChatText] = useState('');
   const mins = Math.floor(hud.timeRemaining / 60);
@@ -328,6 +333,18 @@ export const GameHud: React.FC<GameHudProps> = ({
               Send
             </button>
           </form>
+        </div>
+      )}
+
+      {/* CG-ONB: first-match objective strip — top-centre under
+          the HUD bar, clear of the arena centre. */}
+      {showObjectiveStrip && (
+        <div
+          data-testid="objective-strip"
+          className="absolute left-1/2 top-16 sm:top-20 -translate-x-1/2 px-4 py-1.5 rounded-full border border-white/15 text-[13px] sm:text-sm font-semibold text-white whitespace-nowrap"
+          style={{ background: 'rgba(14, 18, 27, 0.9)' }}
+        >
+          {OBJECTIVE_STRIP_TEXT}
         </div>
       )}
 

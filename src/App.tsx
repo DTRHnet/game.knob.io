@@ -39,6 +39,7 @@ import { PickSheet, type PickSheetSubmission } from './components/PickSheet';
 import { PasswordPrompt } from './components/PasswordPrompt';
 import {
   GATE_STORAGE_KEY,
+  applyGateChoiceToProfile,
   claimTokenKey,
   loadGate,
   loadOrCreateSessionId,
@@ -46,6 +47,11 @@ import {
   saveGate,
   type GateChoice,
 } from './game/gate';
+import {
+  OBJECTIVE_STRIP_MS,
+  markObjectiveStripShown,
+  objectiveStripPending,
+} from './game/onboarding';
 import { CLAIMED_NAME_MESSAGE } from './game/names';
 import {
   ArcadeModifier,
@@ -292,6 +298,56 @@ export default function App() {
   const [pwPromptOpen, setPwPromptOpen] = useState(false);
   const [pwPromptHandle, setPwPromptHandle] = useState('');
   const [gateNotice, setGateNotice] = useState<string | null>(null);
+  // CG-ONB: the first-match objective strip. onboarding.ts tracks
+  // (per handle, in localStorage) who has already seen it; App
+  // owns only the showing — armed at match start, hidden after
+  // OBJECTIVE_STRIP_MS or the player's first KO, whichever first.
+  const [objectiveStripVisible, setObjectiveStripVisible] = useState(false);
+  const objectiveStripVisibleRef = useRef(false);
+  const objectiveStripTimerRef = useRef<number | null>(null);
+  // The identity a local seed should use: the profile, with the
+  // gate choice laid over it while the profile is still the
+  // shipped default object — first run (the pick sheet's pending
+  // play runs before any profile exists) or a returning visit
+  // where Play was hit before the identity-restore fetch landed.
+  // The gate choice sits in localStorage synchronously; the
+  // profile fetch does not. Once any identity has been applied
+  // to the profile, the profile is authoritative (Studio edits
+  // included) and this returns it untouched.
+  const localIdentityProfile = useCallback((): PlayerProfile => {
+    if (profileRef.current === DEFAULT_PROFILE && gateChoiceRef.current) {
+      return applyGateChoiceToProfile(
+        profileRef.current,
+        gateChoiceRef.current
+      );
+    }
+    return profileRef.current;
+  }, []);
+  const hideObjectiveStrip = useCallback(() => {
+    objectiveStripVisibleRef.current = false;
+    setObjectiveStripVisible(false);
+    if (objectiveStripTimerRef.current !== null) {
+      window.clearTimeout(objectiveStripTimerRef.current);
+      objectiveStripTimerRef.current = null;
+    }
+  }, []);
+  const armObjectiveStrip = useCallback(
+    (spectating: boolean) => {
+      hideObjectiveStrip();
+      if (spectating) return;
+      const handle = localIdentityProfile().handle;
+      if (!objectiveStripPending(window.localStorage, handle)) return;
+      markObjectiveStripShown(window.localStorage, handle);
+      objectiveStripVisibleRef.current = true;
+      setObjectiveStripVisible(true);
+      objectiveStripTimerRef.current = window.setTimeout(() => {
+        objectiveStripTimerRef.current = null;
+        objectiveStripVisibleRef.current = false;
+        setObjectiveStripVisible(false);
+      }, OBJECTIVE_STRIP_MS);
+    },
+    [hideObjectiveStrip, localIdentityProfile]
+  );
   const pendingPlayRef = useRef<(() => void) | null>(null);
   const sessionIdRef = useRef<string>('');
   if (!sessionIdRef.current) {
@@ -467,19 +523,20 @@ export default function App() {
       }
       canvasRef.current?.focus();
 
+      const seedProfile = localIdentityProfile();
       const humanSeed: PlayerSeed = {
         id: 'human-1',
-        name: profileRef.current.handle,
-        staff: profileRef.current.staff === true,
-        staffSkin: profileRef.current.staffSkin === true,
+        name: seedProfile.handle,
+        staff: seedProfile.staff === true,
+        staffSkin: seedProfile.staffSkin === true,
         isHuman: true,
         aiPolicy: 'brawler',
         team: modeUse === 'ctf' ? 1 : 0,
-        loadout: profileRef.current.loadout,
+        loadout: seedProfile.loadout,
       };
 
       const { seeds: botSeeds, brains } = buildBotCast(3, [
-        profileRef.current.handle,
+        seedProfile.handle,
       ]);
       botBrainsRef.current = brains;
       const seeds: PlayerSeed[] = [
@@ -501,7 +558,7 @@ export default function App() {
           ranked: rankedQueue,
           stocks: modeUse === 'arcade' ? 2 : 3,
           timeLimitSec: modeUse === 'arcade' ? 75 : 120,
-          region: profileRef.current.region,
+          region: seedProfile.region,
         },
         seeds
       );
@@ -521,8 +578,9 @@ export default function App() {
       setStudioOpen(false);
       setHud(buildSnapshot(st));
       setShellState('playing');
+      armObjectiveStrip(false);
     },
-    [selectedMap, selectedMode, advancedPhysics, physicsPreset, arcadeModifier, rankedQueue, buildSnapshot]
+    [selectedMap, selectedMode, advancedPhysics, physicsPreset, arcadeModifier, rankedQueue, buildSnapshot, armObjectiveStrip, localIdentityProfile]
   );
 
   // The gate (F1): Play Now is a play path — it opens only after
@@ -580,8 +638,9 @@ export default function App() {
       setStudioOpen(false);
       setHud(buildSnapshot(st));
       setShellState('playing');
+      armObjectiveStrip(spectating);
     },
-    [buildSnapshot]
+    [buildSnapshot, armObjectiveStrip]
   );
 
   // The server has declared the online match over: results, MMR and the
@@ -964,6 +1023,12 @@ export default function App() {
           if (hudSyncAccumRef.current >= 0.18) {
             hudSyncAccumRef.current = 0;
             const nextSnap = buildSnapshot(st);
+            if (
+              objectiveStripVisibleRef.current &&
+              (nextSnap.players.find((p) => p.isHuman)?.knockouts ?? 0) > 0
+            ) {
+              hideObjectiveStrip();
+            }
             setHud((prev) => {
               const prevSec = Math.floor(prev.timeRemaining);
               const nextSec = Math.floor(nextSnap.timeRemaining);
@@ -1386,6 +1451,7 @@ export default function App() {
           saveGate(window.localStorage, choice);
           gateChoiceRef.current = choice;
           setGateChoice(choice);
+          profileRef.current = data.profile;
           setProfile(data.profile);
           setPickSheetOpen(false);
           const run = pendingPlayRef.current;
@@ -1441,11 +1507,13 @@ export default function App() {
       // the colour is also saved server-side (with its token),
       // so the queue and lobbies use it; a guest's colour rides
       // on the join messages themselves.
-      const merged: PlayerProfile = {
-        ...profileRef.current,
-        handle,
-        loadout: { ...profileRef.current.loadout, color: sub.color },
-      };
+      const merged = applyGateChoiceToProfile(profileRef.current, choice);
+      // Sync the ref mirror NOW (CG-ONB bug): the pending play
+      // path runs synchronously below and seeds from profileRef,
+      // which otherwise catches up only in an effect after the
+      // next render — that lag seeded first-run local seats with
+      // the shipped 'Pilot' default name and colour.
+      profileRef.current = merged;
       setProfile(merged);
       if (claimed) {
         try {
@@ -1459,7 +1527,10 @@ export default function App() {
             body: JSON.stringify(merged),
           });
           const saved = (await res.json()) as PlayerProfile;
-          if (saved?.handle) setProfile(saved);
+          if (saved?.handle) {
+            profileRef.current = saved;
+            setProfile(saved);
+          }
         } catch {
           // The local choice stands; the profile catches up on
           // the next save.
@@ -1620,6 +1691,7 @@ export default function App() {
       {shellState === 'playing' && (
         <GameHud
           hud={hud}
+          showObjectiveStrip={objectiveStripVisible}
           muted={muted}
           spectatorMode={spectatorMode}
           chatMessages={activeRoom?.chat}
