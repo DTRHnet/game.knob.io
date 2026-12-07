@@ -90,3 +90,33 @@ account can obtain that look." — **met** (evidence below).
   default amber — the exact case the resolution override exists
   for. No throwaway staff claim was needed or made; the claim
   token stays Kev's.
+
+## Coordination note (2026-12-07, at commit time)
+
+The F1c commit (`0e91946`) also swept in F3's then-untracked
+files (`src/game/mapboard.ts` + the three `leaderboard-*.test.ts`
+files), which landed in this tree at 03:57 EST while F1c was
+building — the same shared-tree pattern as F2's hunks riding the
+F1b commit. They are preserved verbatim as of the commit; F3's
+own commit will carry their current state. The repo HEAD is
+detached (from f668334) and has been for the whole F1/F2/F1b
+line — that is the pre-existing state of this tree, unchanged
+by F1c.
+
+## Deploy + live verification (2026-12-07)
+
+- Deployed to /var/www/knob with `.bak-20261207-f1c` backups on
+  every replaced file + `dist.bak-20261207-f1c`; knob.service
+  restarted, health ok; bundle `index-ueux7V5J.js`; repo ⇔
+  deployed server.ts + renderer.ts hash-identical.
+- **Live profile check**: GET /api/profile/[KNOB] God on the
+  production service returns `staff: true, staffSkin: true,
+  claimed: true` with the stored colour still `#F59E0B`; a control
+  profile (Nova) returns `staffSkin: false`. Feeding the live
+  payload through `resolveAppearance` returns the God skin
+  (bodyColor `#0A0E13`, halo true, tipColor `#F59E0B` — the picked
+  colour stays on the weapon channel). The deployed bundle
+  contains both god colours. Remaining eyeball: Kev's, next time
+  he plays — the flag-true render path is proven by the unit
+  matrix + the live payload + resolution check against the
+  byte-identical deployed code.
