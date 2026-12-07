@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { StaffName } from './StaffName';
+import { portalDisplayName } from '../game/portal';
+import { apiUrl } from '../game/buildenv';
 import {
   ArcadeModifier,
   ArenaMap,
@@ -46,6 +48,14 @@ interface LobbyModalProps {
   onReportPlayer: (target: string) => Promise<void>;
   onLaunchMatch: () => void;
   onClose: () => void;
+  /** Portal build only (CG-A): linked players display by their
+   *  CrazyGames username + avatar. Absent/false in the home build. */
+  portalActive?: boolean;
+  /** Portal settings (CG-A): the portal asked for chat off. */
+  chatDisabled?: boolean;
+  /** Portal build only (CG-A): build a shareable invite link for
+   *  a room code via the portal. Undefined at home. */
+  inviteLinkFor?: (code: string) => string | null;
 }
 
 export const LobbyModal: React.FC<LobbyModalProps> = ({
@@ -79,7 +89,11 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   onReportPlayer,
   onLaunchMatch,
   onClose,
+  portalActive,
+  chatDisabled,
+  inviteLinkFor,
 }) => {
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [publicLobbies, setPublicLobbies] = useState<LobbyRoomSummary[]>([]);
   const [joinCode, setJoinCode] = useState('');
   const [roomName, setRoomName] = useState(`${profile.handle}'s Arena`);
@@ -89,7 +103,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   const [poolFilter, setPoolFilter] = useState<'all' | 'ranked' | 'featured' | 'community'>('all');
 
   useEffect(() => {
-    fetch('/api/lobbies')
+    fetch(apiUrl('/api/lobbies'))
       .then((r) => r.json())
       .then((list) => {
         if (Array.isArray(list)) setPublicLobbies(list);
@@ -509,7 +523,22 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                   >
                     Copy Code
                   </button>
+                  {inviteLinkFor && (
+                    <button
+                      type="button"
+                      onClick={() => setInviteLink(inviteLinkFor(activeRoom.code))}
+                      className="px-2.5 py-1 rounded bg-[#1F293D] hover:bg-[#2a3752] text-[11px] font-semibold text-slate-200 cursor-pointer"
+                    >
+                      Invite Link
+                    </button>
+                  )}
                 </div>
+
+                {inviteLink && (
+                  <div className="text-[11px] text-slate-300 break-all rounded bg-[#141B29] px-2 py-1.5">
+                    {inviteLink}
+                  </div>
+                )}
 
                 {/* Roster with Anti-Toxicity Moderation Controls */}
                 <div className="flex flex-col gap-1.5 max-h-28 overflow-y-auto">
@@ -523,7 +552,14 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                           className="w-2.5 h-2.5 rounded-full"
                           style={{ backgroundColor: rp.color }}
                         />
-                        <span className="text-slate-100 font-medium"><StaffName name={rp.displayName ?? rp.name} staff={rp.staff} /></span>
+                        {portalActive && rp.cgAvatarUrl && (
+                          <img
+                            src={rp.cgAvatarUrl}
+                            alt=""
+                            className="w-5 h-5 rounded-full"
+                          />
+                        )}
+                        <span className="text-slate-100 font-medium"><StaffName name={portalActive && rp.cgUsername ? rp.cgUsername : (rp.displayName ?? rp.name)} staff={rp.staff} /></span>
                       </div>
                       {rp.name !== profile.handle && (
                         <div className="flex items-center gap-2">
@@ -547,7 +583,10 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                   ))}
                 </div>
 
-                {/* Moderated Room Chat */}
+                {/* Moderated Room Chat (hidden when the portal
+                    asks for chat off — CG-A settings). */}
+                {!chatDisabled && (
+                <>
                 <div className="flex-1 min-h-24 max-h-32 overflow-y-auto rounded bg-[#141B29] p-2 text-xs space-y-1">
                   {activeRoom.chat.map((c) => (
                     <div key={c.id} className="text-slate-300">
@@ -586,6 +625,8 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                     Send
                   </button>
                 </form>
+                </>
+                )}
               </div>
             ) : (
               <div className="flex-1 flex flex-col gap-2">

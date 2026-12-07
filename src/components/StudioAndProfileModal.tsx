@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ARENA_HEIGHT, ARENA_WIDTH, BUILTIN_MAPS } from '../game/maps';
+import { readClaimToken } from '../game/tokenstore';
+import { apiUrl } from '../game/buildenv';
 import { createMatchState } from '../game/physics';
 import { StaffName } from './StaffName';
 import { applyReplayFrame, CameraView, renderMatchCanvas } from '../game/renderer';
@@ -157,7 +159,7 @@ const EMOTES = ['BONK!', 'CLUTCH!', 'NICE TRY', 'NOPE!', 'TOO HEAVY'];
 const AccountSection: React.FC<{ profile: PlayerProfile }> = ({ profile }) => {
   const token =
     typeof window !== 'undefined'
-      ? window.localStorage.getItem(`knob.token.${profile.handle}`)
+      ? readClaimToken(profile.handle)
       : null;
   const [hint, setHint] = useState<string | null>(null);
   const [hasPassword, setHasPassword] = useState<boolean>(
@@ -171,7 +173,7 @@ const AccountSection: React.FC<{ profile: PlayerProfile }> = ({ profile }) => {
 
   useEffect(() => {
     if (!token) return;
-    fetch('/api/profile/account', {
+    fetch(apiUrl('/api/profile/account'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ handle: profile.handle, claimToken: token }),
@@ -204,7 +206,7 @@ const AccountSection: React.FC<{ profile: PlayerProfile }> = ({ profile }) => {
 
   const saveEmail = (clear: boolean) =>
     run(async () => {
-      const res = await fetch('/api/profile/account', {
+      const res = await fetch(apiUrl('/api/profile/account'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -236,7 +238,7 @@ const AccountSection: React.FC<{ profile: PlayerProfile }> = ({ profile }) => {
       };
       if (hasPassword) body.newPassword = pwInput;
       else body.password = pwInput;
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -398,7 +400,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
   useEffect(() => {
     if (tab !== 'replays') return;
     let cancelled = false;
-    fetch('/api/replays/server')
+    fetch(apiUrl('/api/replays/server'))
       .then((r) => (r.ok ? r.json() : []))
       .then((list) => {
         if (!cancelled && Array.isArray(list)) {
@@ -415,7 +417,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
     if (tab !== 'rankings') return;
     let cancelled = false;
     setBoardError(null);
-    fetch(`/api/leaderboard?handle=${encodeURIComponent(profile.handle)}`)
+    fetch(apiUrl(`/api/leaderboard?handle=${encodeURIComponent(profile.handle)}`))
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
@@ -435,10 +437,9 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
     if (tab !== 'rankings') return;
     let cancelled = false;
     setMapBoardError(null);
-    fetch(
-      `/api/leaderboard/map/${encodeURIComponent(
+    fetch(apiUrl(`/api/leaderboard/map/${encodeURIComponent(
         selectedMapId
-      )}?handle=${encodeURIComponent(profile.handle)}&limit=50`
+      )}?handle=${encodeURIComponent(profile.handle)}&limit=50`)
     )
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -467,7 +468,7 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
     if (!selectedReplayId || !selectedIsServer) return;
     if (serverClips[selectedReplayId]) return;
     let cancelled = false;
-    fetch(`/api/replays/server/${encodeURIComponent(selectedReplayId)}`)
+    fetch(apiUrl(`/api/replays/server/${encodeURIComponent(selectedReplayId)}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!cancelled && data?.clip) {

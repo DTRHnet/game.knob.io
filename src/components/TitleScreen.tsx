@@ -14,6 +14,9 @@ interface TitleScreenProps {
   onStartPlay: () => void;
   onOpenLobbies: () => void;
   onOpenStudio: () => void;
+  /** Portal device-type override (CG-A): when the portal reports
+   *  the device class, the touch legend follows it. */
+  forceTouchClient?: boolean;
 }
 
 const MODE_LABELS: Record<GameMode, string> = {
@@ -32,8 +35,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStartPlay,
   onOpenLobbies,
   onOpenStudio,
+  forceTouchClient,
 }) => {
-  const touchClient = useMobileControls();
+  const touchClient = useMobileControls(forceTouchClient);
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none select-none">
       {/* Left calm negative-space gradient scrim so typography has >= 4.5:1 contrast over the live physics showcase */}

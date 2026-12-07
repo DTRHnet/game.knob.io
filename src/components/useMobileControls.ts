@@ -8,7 +8,7 @@ import { detectMobileControls, readMobileEnv } from '../game/mobiledetect';
  * mouse, fold a laptop) or the viewport resizes / rotates (the
  * no-matchMedia fallback path depends on width).
  */
-export function useMobileControls(): boolean {
+export function useMobileControls(override?: boolean): boolean {
   const [mobile, setMobile] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? detectMobileControls(readMobileEnv(window))
@@ -47,5 +47,7 @@ export function useMobileControls(): boolean {
     return () => cleanups.forEach((fn) => fn());
   }, []);
 
-  return mobile;
+  // Portal override (CG-A): when the portal reports a device type,
+  // it wins over the media-query rule; undefined keeps the rule.
+  return override ?? mobile;
 }

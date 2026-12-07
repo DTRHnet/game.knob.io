@@ -42,7 +42,11 @@ const PASSWORD_MIN = 8;
 
 export const PickSheet: React.FC<{
   onSubmit: (sub: PickSheetSubmission) => Promise<string | null>;
-}> = ({ onSubmit }) => {
+  /** Portal build only (CG-A): offered when the portal is live —
+   *  signs the player in with their CrazyGames account instead of
+   *  the name/claim flow. Absent in the home build. */
+  onCrazyGamesLogin?: () => void;
+}> = ({ onSubmit, onCrazyGamesLogin }) => {
   const [name, setName] = useState(() => suggestName());
   const [color, setColor] = useState<string>(PERSONAL_COLORS[1]);
   const [claim, setClaim] = useState(false);
@@ -119,6 +123,16 @@ export const PickSheet: React.FC<{
             ? 'Use the name and password you claimed with — this browser gets its own sign-in, and your other browsers stay signed in.'
             : 'Every player picks a name and a colour before playing — it takes one tap and you only do it once.'}
         </p>
+
+        {onCrazyGamesLogin && !loginMode && (
+          <button
+            type="button"
+            onClick={onCrazyGamesLogin}
+            className="mt-4 w-full rounded-lg bg-[#FF4D3D] px-4 py-2.5 text-sm font-bold text-white cursor-pointer"
+          >
+            Login with CrazyGames
+          </button>
+        )}
 
         <label className={labelCls}>Your name</label>
         <input

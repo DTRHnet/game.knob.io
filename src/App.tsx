@@ -40,7 +40,6 @@ import { PasswordPrompt } from './components/PasswordPrompt';
 import {
   GATE_STORAGE_KEY,
   applyGateChoiceToProfile,
-  claimTokenKey,
   loadGate,
   loadOrCreateSessionId,
   playPathDecision,
@@ -53,6 +52,21 @@ import {
   objectiveStripPending,
 } from './game/onboarding';
 import { CLAIMED_NAME_MESSAGE } from './game/names';
+import { apiUrl, wsUrl } from './game/buildenv';
+import {
+  buildRoomUpdate,
+  createPortal,
+  planLinkFlow,
+  roomCodeFromInviteParams,
+  type PortalAdapter,
+  type PortalSettings,
+} from './game/portal';
+import {
+  configureTokenStorage,
+  readAnyClaimToken,
+  readClaimToken,
+  writeClaimToken,
+} from './game/tokenstore';
 import {
   ArcadeModifier,
   ArenaMap,
@@ -135,6 +149,34 @@ export default function App() {
   const [arcadeModifier, setArcadeModifier] = useState<ArcadeModifier>('low_g');
 
   const [muted, setMuted] = useState(false);
+
+  // Portal (CG-A): the adapter is the null adapter in the home
+  // build (every call a no-op, isPortal false); in the portal build
+  // it wraps the CrazyGames SDK. portalActive flips only after a
+  // live SDK init — until then, and forever at home, the game is
+  // exactly the standalone game.
+  const portalRef = useRef<PortalAdapter | null>(null);
+  if (!portalRef.current) portalRef.current = createPortal();
+  const [portalActive, setPortalActive] = useState(false);
+  const portalActiveRef = useRef(false);
+  const [portalSettings, setPortalSettings] = useState<PortalSettings>({
+    muteAudio: false,
+    disableChat: false,
+  });
+  // Portal device type (SDK system info), when the portal provides
+  // one: true = mobile-class. Null falls back to the coarse-pointer
+  // rule in useMobileControls.
+  const [portalMobile, setPortalMobile] = useState<boolean | null>(null);
+  const [cgIdentity, setCgIdentity] = useState<{
+    username: string;
+    avatarUrl: string;
+  } | null>(null);
+
+  // The portal can ask the game to be silent (SDK settings); the
+  // player's own mute toggle ORs with it.
+  useEffect(() => {
+    soundEngine.muted = muted || portalSettings.muteAudio;
+  }, [muted, portalSettings.muteAudio]);
   const [spectatorMode, setSpectatorMode] = useState(false);
   const [queueSearching, setQueueSearching] = useState(false);
   // Live queue status from the server's queue:waiting payloads, plus a
@@ -165,7 +207,7 @@ export default function App() {
   // rule lives in game/mobiledetect. The HUD toggle is a per-user
   // preference layered on top: it can hide the sticks on a phone, but
   // it can never conjure them on a desktop.
-  const isMobileClient = useMobileControls();
+  const isMobileClient = useMobileControls(portalMobile ?? undefined);
   const [touchControlsWanted, setTouchControlsWanted] = useState(true);
   const touchControlsEnabled = isMobileClient && touchControlsWanted;
 
@@ -360,12 +402,14 @@ export default function App() {
     );
   }
   const claimTokenFor = useCallback((handle: string): string | null => {
-    return window.localStorage.getItem(claimTokenKey(handle));
+    // Through the token seam (CG-A): localStorage at home, the CG
+    // Data module in the portal build (configured at portal boot).
+    return readClaimToken(handle);
   }, []);
 
   // Load initial profile, maps, and replays from backend
   useEffect(() => {
-    fetch('/api/maps')
+    fetch(apiUrl('/api/maps'))
       .then((r) => r.json())
       .then((data) => {
         if (data?.builtin) {
@@ -385,7 +429,7 @@ export default function App() {
     // sheet runs.
     const savedGate = loadGate(window.localStorage);
     if (savedGate) {
-      fetch(`/api/profile/${encodeURIComponent(savedGate.name)}`)
+      fetch(apiUrl(`/api/profile/${encodeURIComponent(savedGate.name)}`))
         .then((r) => r.json())
         .then((p) => {
           if (p?.handle) setProfile(p);
@@ -397,7 +441,7 @@ export default function App() {
             savedGate.claimed &&
             p?.claimed &&
             p?.hasPassword === false &&
-            window.localStorage.getItem(claimTokenKey(p.handle)) &&
+            readClaimToken(p.handle) &&
             !window.localStorage.getItem(`knob.pwPrompt.snoozed.${p.handle}`)
           ) {
             setPwPromptHandle(p.handle);
@@ -407,7 +451,7 @@ export default function App() {
         .catch(() => {});
     }
 
-    fetch('/api/replays')
+    fetch(apiUrl('/api/replays'))
       .then((r) => r.json())
       .then((list) => {
         if (Array.isArray(list)) setReplays(list);
@@ -578,6 +622,7 @@ export default function App() {
       setStudioOpen(false);
       setHud(buildSnapshot(st));
       setShellState('playing');
+      portalRef.current?.gameplayStart();
       armObjectiveStrip(false);
     },
     [selectedMap, selectedMode, advancedPhysics, physicsPreset, arcadeModifier, rankedQueue, buildSnapshot, armObjectiveStrip, localIdentityProfile]
@@ -612,7 +657,16 @@ export default function App() {
       },
       spectating = false
     ) => {
-      const st = createMatchState(begin.map, begin.config, begin.seeds);
+      // Portal display (CG-A): in the portal build, linked players
+      // are named over their knobs by their CrazyGames username.
+      // Display only — the server's records key on the handle, and
+      // the home build renders the seeds untouched.
+      const seeds = portalActiveRef.current
+        ? begin.seeds.map((sd) =>
+            sd.cgUsername ? { ...sd, name: sd.cgUsername } : sd
+          )
+        : begin.seeds;
+      const st = createMatchState(begin.map, begin.config, seeds);
       physicsAccumRef.current = 0;
       inputQueueRef.current.reset();
       simStepRef.current = 0;
@@ -638,6 +692,7 @@ export default function App() {
       setStudioOpen(false);
       setHud(buildSnapshot(st));
       setShellState('playing');
+      portalRef.current?.gameplayStart();
       armObjectiveStrip(spectating);
     },
     [buildSnapshot, armObjectiveStrip]
@@ -657,6 +712,7 @@ export default function App() {
     }) => {
       if (netOverHandledRef.current) return;
       netOverHandledRef.current = true;
+      portalRef.current?.gameplayStop();
       const st = matchRef.current;
       const selfId = netSelfIdRef.current;
       const selfPlayer = st?.players.find((p) => p.id === selfId);
@@ -686,7 +742,7 @@ export default function App() {
         hasReplay = true;
         setReplays((prev) => [clip, ...prev].slice(0, 20));
         setLatestReplayId(clip.id);
-        fetch('/api/replays', {
+        fetch(apiUrl('/api/replays'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(clip),
@@ -829,7 +885,7 @@ export default function App() {
       if (clip.frames.length > 0) {
         setReplays((prev) => [clip, ...prev].slice(0, 20));
         setLatestReplayId(clip.id);
-        fetch('/api/replays', {
+        fetch(apiUrl('/api/replays'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(clip),
@@ -850,6 +906,7 @@ export default function App() {
         ranked: st.config.ranked,
         hasReplay: clip.frames.length > 0,
       });
+      portalRef.current?.gameplayStop();
       setShellState('gameover');
     },
     []
@@ -1278,8 +1335,7 @@ export default function App() {
       if (wsRef.current) {
         wsRef.current.close();
       }
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const ws = new WebSocket(wsUrl());
       wsRef.current = ws;
       ws.onopen = () => {
         setWsConnected(true);
@@ -1304,21 +1360,26 @@ export default function App() {
 
   const joinRoomNow = useCallback(
     (code: string) => {
+      // Identity via localIdentityProfile (the CG-ONB fix, applied
+      // to the join paths too): on a first run — or a returning
+      // visit where Play was hit before the identity-restore fetch
+      // landed — profileRef can still hold the shipped default
+      // while the gate choice already names the real player.
+      const identity = localIdentityProfile();
       openSocket((ws) => {
         ws.send(
           JSON.stringify({
             type: 'lobby:join',
             code,
-            name: profileRef.current.handle,
-            color: profileRef.current.loadout.color,
-            claimToken:
-              claimTokenFor(profileRef.current.handle) ?? undefined,
+            name: identity.handle,
+            color: identity.loadout.color,
+            claimToken: claimTokenFor(identity.handle) ?? undefined,
             sessionId: sessionIdRef.current || undefined,
           })
         );
       });
     },
-    [openSocket, claimTokenFor]
+    [openSocket, claimTokenFor, localIdentityProfile]
   );
 
   // The gate (F1): joining a room is a play path — the pick
@@ -1345,12 +1406,12 @@ export default function App() {
           JSON.stringify({
             type: 'match:spectate',
             code,
-            name: profileRef.current.handle,
+            name: localIdentityProfile().handle,
           })
         );
       });
     },
-    [openSocket]
+    [openSocket, localIdentityProfile]
   );
 
   // Join the public matchmaking queue (plan §7-P3). This socket stays
@@ -1361,22 +1422,24 @@ export default function App() {
       setQueueSearching(true);
       setQueueStatus(null);
       setQueueJoinedAt(Date.now());
+      // Identity via localIdentityProfile — same stale-default
+      // facet as the room join (see joinRoomNow).
+      const identity = localIdentityProfile();
       openSocket((ws) => {
         ws.send(
           JSON.stringify({
             type: 'queue:join',
             ranked,
-            name: profileRef.current.handle,
-            color: profileRef.current.loadout.color,
-            region: profileRef.current.region,
-            claimToken:
-              claimTokenFor(profileRef.current.handle) ?? undefined,
+            name: identity.handle,
+            color: identity.loadout.color,
+            region: identity.region,
+            claimToken: claimTokenFor(identity.handle) ?? undefined,
             sessionId: sessionIdRef.current || undefined,
           })
         );
       });
     },
-    [openSocket, claimTokenFor]
+    [openSocket, claimTokenFor, localIdentityProfile]
   );
 
   // The gate (F1): the queue is a play path — the pick sheet
@@ -1420,7 +1483,7 @@ export default function App() {
       // becomes this browser's identity.
       if (sub.login) {
         try {
-          const res = await fetch('/api/profile/login', {
+          const res = await fetch(apiUrl('/api/profile/login'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1437,10 +1500,7 @@ export default function App() {
           if (!res.ok || !data.claimToken || !data.handle || !data.profile) {
             return data.error || "That name and password don't match.";
           }
-          window.localStorage.setItem(
-            claimTokenKey(data.handle),
-            data.claimToken
-          );
+          writeClaimToken(data.handle, data.claimToken);
           const choice: GateChoice = {
             name: data.handle,
             color: data.profile.loadout.color,
@@ -1466,7 +1526,7 @@ export default function App() {
       let claimed = false;
       if (sub.claim) {
         try {
-          const res = await fetch('/api/profile/claim', {
+          const res = await fetch(apiUrl('/api/profile/claim'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1485,10 +1545,7 @@ export default function App() {
           }
           handle = data.handle;
           claimed = true;
-          window.localStorage.setItem(
-            claimTokenKey(handle),
-            data.claimToken
-          );
+          writeClaimToken(handle, data.claimToken);
         } catch {
           return 'Could not reach the server to claim that name.';
         }
@@ -1518,7 +1575,7 @@ export default function App() {
       if (claimed) {
         try {
           const token = claimTokenFor(handle);
-          const res = await fetch('/api/profile', {
+          const res = await fetch(apiUrl('/api/profile'), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -1555,7 +1612,7 @@ export default function App() {
         return 'This browser no longer holds the claim for that name.';
       }
       try {
-        const res = await fetch('/api/profile/set-password', {
+        const res = await fetch(apiUrl('/api/profile/set-password'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1600,7 +1657,7 @@ export default function App() {
       setPickSheetOpen(true);
       return;
     }
-    const res = await fetch('/api/lobbies', {
+    const res = await fetch(apiUrl('/api/lobbies'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1627,14 +1684,183 @@ export default function App() {
     connectToRoomWs(room.code);
   };
 
+
+  // ── Portal identity + boot (CG-A) ─────────────────────────────
+  //
+  // A logged-in CrazyGames user is signed in automatically
+  // (spec §2.4): the server verifies the CG token and resolves —
+  // or creates — the linked handle. Possession rules live server
+  // side (crazygames.ts + the link endpoint); this flow only
+  // carries the two credentials to it and adopts the answer. The
+  // CG token is sent once, in the request body, and never stored.
+
+  const runPortalIdentity = useCallback(async (): Promise<boolean> => {
+    const portal = portalRef.current;
+    if (!portal || !portal.isPortal) return false;
+    const user = await portal.getUser();
+    if (!user) return false;
+    const savedGate = loadGate(window.localStorage);
+    const storedHandle = savedGate?.name ?? null;
+    // The token this browser holds for the gate handle — or, on a
+    // fresh profile with no gate choice yet, ANY claim token it
+    // holds (the discovery slot): possession is the proof, and
+    // the server resolves which handle the token belongs to.
+    const storedToken =
+      (storedHandle ? claimTokenFor(storedHandle) : null) ??
+      readAnyClaimToken();
+    const plan = planLinkFlow({
+      cgUser: user,
+      storedHandleClaimed: Boolean(storedToken),
+    });
+    if (plan === 'link-with-consent') {
+      // This browser holds an established claimed handle: merging
+      // two identities gets CG's own consent modal first.
+      const agreed = await portal.showAccountLinkPrompt();
+      if (!agreed) return false;
+    }
+    let cgToken: string;
+    try {
+      cgToken = await portal.getUserToken();
+    } catch {
+      return false;
+    }
+    try {
+      const res = await fetch(apiUrl('/api/profile/link-crazygames'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cgToken,
+          claimToken: storedToken ?? undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        handle?: string;
+        claimToken?: string;
+        error?: string;
+        profile?: PlayerProfile;
+      };
+      if (!res.ok || !data.handle || !data.profile) {
+        if (data?.error) setGateNotice(data.error);
+        return false;
+      }
+      if (data.claimToken) writeClaimToken(data.handle, data.claimToken);
+      const choice: GateChoice = {
+        name: data.handle,
+        color: data.profile.loadout.color,
+        claimed: true,
+        nameChosen: true,
+        colourChosen: true,
+      };
+      saveGate(window.localStorage, choice);
+      gateChoiceRef.current = choice;
+      setGateChoice(choice);
+      profileRef.current = data.profile;
+      setProfile(data.profile);
+      setCgIdentity({
+        username: user.username,
+        avatarUrl: user.profilePictureUrl,
+      });
+      return true;
+    } catch {
+      // Portal sign-in is an enhancement: on any failure the
+      // ordinary guest/gate flow simply continues.
+      return false;
+    }
+  }, [claimTokenFor]);
+
+  // Latest-instance refs for the boot effect (registered once):
+  // the handlers it routes into are re-created as state changes,
+  // and the boot must always reach the current ones.
+  const runPortalIdentityRef = useRef(runPortalIdentity);
+  const connectToRoomWsRef = useRef(connectToRoomWs);
+  const createLobbyRef = useRef(handleCreateLobby);
+  useEffect(() => {
+    runPortalIdentityRef.current = runPortalIdentity;
+    connectToRoomWsRef.current = connectToRoomWs;
+    createLobbyRef.current = handleCreateLobby;
+  });
+
+  // The pick sheet's "Login with CrazyGames" (portal build only —
+  // the prop is only passed when portalActive): CG's own auth
+  // prompt, then the same identity resolution as boot.
+  const handleCgLogin = useCallback(async (): Promise<void> => {
+    const portal = portalRef.current;
+    if (!portal) return;
+    await portal.showAuthPrompt();
+    const ok = await runPortalIdentityRef.current();
+    if (ok) {
+      setPickSheetOpen(false);
+      const run = pendingPlayRef.current;
+      pendingPlayRef.current = null;
+      if (run) run();
+    }
+  }, []);
+
+  useEffect(() => {
+    const portal = portalRef.current;
+    if (!portal) return;
+    portal.loadingStart();
+    void (async () => {
+      await portal.init();
+      portal.loadingStop();
+      if (!portal.isPortal) return;
+      portalActiveRef.current = true;
+      setPortalActive(true);
+      // The credential seam moves to the Data module BEFORE any
+      // token is read or written in this build (spec §2.5).
+      configureTokenStorage(portal.storage, { slot: true });
+      setPortalSettings(portal.settings());
+      portal.onSettingsChange((next) => setPortalSettings(next));
+      portal.onAuthChange(() => {
+        void runPortalIdentityRef.current();
+      });
+      portal.onJoinRoom((params) => {
+        const code = roomCodeFromInviteParams(params);
+        if (code) connectToRoomWsRef.current(code);
+      });
+      const device = await portal.deviceType();
+      if (device) setPortalMobile(device !== 'desktop');
+      await runPortalIdentityRef.current();
+      // Launch routing: an invite names its room; instant
+      // multiplayer goes straight into a fresh private room. Both
+      // targets self-gate through the pick sheet when no identity
+      // choice exists yet.
+      const inviteCode = roomCodeFromInviteParams(portal.inviteParams());
+      if (inviteCode) {
+        connectToRoomWsRef.current(inviteCode);
+        return;
+      }
+      if (portal.isInstantMultiplayer()) {
+        void createLobbyRef.current({
+          isPrivate: true,
+          name: `${localIdentityProfile().handle}'s Arena`,
+        });
+      }
+    })();
+    // Boot runs once; everything it touches is reached via refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Portal room presence (CG-A): keep the portal's view of our
+  // room in step — joinable while public with a free seat, gone
+  // when we leave. Rooms persist across rounds (the rematch flow
+  // never nulls activeRoom), so nothing tears down between them.
+  useEffect(() => {
+    if (!portalActive) return;
+    const portal = portalRef.current;
+    if (!portal) return;
+    if (activeRoom) portal.updateRoom(buildRoomUpdate(activeRoom));
+    else portal.leftRoom();
+  }, [activeRoom, portalActive]);
+
   const handleSaveProfile = async (patch: Partial<PlayerProfile>) => {
     const next = { ...profile, ...patch };
     setProfile(next);
-    // Claimed-handle identity (plan §6): the token lives only in this
-    // browser's localStorage and is sent as a header on profile writes.
-    const tokenKey = `knob.token.${next.handle}`;
-    const token = window.localStorage.getItem(tokenKey);
-    const res = await fetch('/api/profile', {
+    // Claimed-handle identity (plan §6): the token lives only in
+    // this build's credential store (localStorage at home, the CG
+    // Data module in the portal build) and rides as a header.
+    const token = readClaimToken(next.handle);
+    const res = await fetch(apiUrl('/api/profile'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1644,13 +1870,13 @@ export default function App() {
     });
     const saved = await res.json();
     if (saved?.claimToken) {
-      window.localStorage.setItem(tokenKey, String(saved.claimToken));
+      writeClaimToken(next.handle, String(saved.claimToken));
     }
     if (saved?.handle) setProfile(saved);
   };
 
   const handleSaveMap = async (map: ArenaMap) => {
-    const res = await fetch('/api/maps', {
+    const res = await fetch(apiUrl('/api/maps'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(map),
@@ -1676,6 +1902,7 @@ export default function App() {
       {shellState === 'title' && !lobbyOpen && !studioOpen && (
         <TitleScreen
           profile={profile}
+          forceTouchClient={portalMobile ?? undefined}
           selectedMapName={selectedMap.name}
           selectedMode={selectedMode}
           advancedPhysics={advancedPhysics}
@@ -1693,6 +1920,7 @@ export default function App() {
           hud={hud}
           showObjectiveStrip={objectiveStripVisible}
           muted={muted}
+          chatDisabled={portalSettings.disableChat}
           spectatorMode={spectatorMode}
           chatMessages={activeRoom?.chat}
           onSendChat={(text) =>
@@ -1837,7 +2065,7 @@ export default function App() {
             wsRef.current?.send(JSON.stringify({ type: 'lobby:kick', targetId }))
           }
           onReportPlayer={async (target) => {
-            await fetch('/api/moderation/report', {
+            await fetch(apiUrl('/api/moderation/report'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ target, reason: 'Reported from lobby' }),
@@ -1847,11 +2075,24 @@ export default function App() {
             wsRef.current?.send(JSON.stringify({ type: 'lobby:start' }));
             startPlayMatch();
           }}
+          portalActive={portalActive}
+          chatDisabled={portalSettings.disableChat}
+          inviteLinkFor={
+            portalActive
+              ? (code: string) =>
+                  portalRef.current?.inviteLink({ room: code }) ?? null
+              : undefined
+          }
           onClose={() => setLobbyOpen(false)}
         />
       )}
 
-      {pickSheetOpen && <PickSheet onSubmit={handlePickSheetSubmit} />}
+            {pickSheetOpen && (
+        <PickSheet
+          onSubmit={handlePickSheetSubmit}
+          onCrazyGamesLogin={portalActive ? handleCgLogin : undefined}
+        />
+      )}
       {pwPromptOpen && (
         <PasswordPrompt
           handle={pwPromptHandle}

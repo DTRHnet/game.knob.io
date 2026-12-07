@@ -57,6 +57,8 @@ interface GameHudProps {
   /** Room chat for spectators (2026-12-05): while watching a live
    *  match the lobby modal is closed, so without this panel a
    *  spectator had no way to send room chat at all. */
+  /** Portal settings (CG-A): the portal asked for chat off. */
+  chatDisabled?: boolean;
   chatMessages?: Array<{
     id: string;
     sender: string;
@@ -93,6 +95,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTouchInput,
   onTouchAnalog,
   chatMessages,
+  chatDisabled,
   onSendChat,
   showObjectiveStrip,
 }) => {
@@ -288,7 +291,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Spectator room chat (2026-12-05): last messages + send box,
           shown only while spectating a live room. */}
-      {spectatorMode && onSendChat && (
+      {spectatorMode && onSendChat && !chatDisabled && (
         <div
           className="pointer-events-auto self-start w-72 max-w-[80vw] rounded-lg border border-white/10 p-2 flex flex-col gap-1.5"
           style={{ background: 'rgba(14, 18, 27, 0.88)' }}
