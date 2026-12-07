@@ -471,6 +471,7 @@ export default function App() {
         id: 'human-1',
         name: profileRef.current.handle,
         staff: profileRef.current.staff === true,
+        staffSkin: profileRef.current.staffSkin === true,
         isHuman: true,
         aiPolicy: 'brawler',
         team: modeUse === 'ctf' ? 1 : 0,

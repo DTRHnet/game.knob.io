@@ -340,6 +340,9 @@ export interface PlayerState {
   name: string;
   /** Server-attested staff flag (design A.1), from the seed. */
   staff: boolean;
+  /** Server-attested staff-skin flag (F1c), from the seed: drives
+   *  the God skin via resolveAppearance — never the name text. */
+  staffSkin: boolean;
   isHuman: boolean;
   aiPolicy: AIPolicy;
   team: 0 | 1 | 2;
@@ -569,6 +572,9 @@ export interface PlayerProfile {
   /** Server-attested staff flag (design A.1): present only on a
    *  verified claimed profile whose handle is allowlisted. */
   staff?: boolean;
+  /** Server-attested staff-skin flag (F1c): same attestation as
+   *  `staff`, carried separately so the skin binding is explicit. */
+  staffSkin?: boolean;
   /** Server-attested account state (F1b): the handle is claimed,
    *  and whether the account has a password yet. Booleans only —
    *  credential material never rides on a profile. */
@@ -605,6 +611,8 @@ export interface LobbyPlayer {
   sessionId?: string;
   /** Server-attested staff flag (design A.1) — drives the glow. */
   staff?: boolean;
+  /** Server-attested staff-skin flag (F1c) — drives the God skin. */
+  staffSkin?: boolean;
 }
 
 export interface LobbyRoomSummary {

@@ -35,6 +35,8 @@ export interface PlayerSeed {
   name: string;
   /** Server-attested staff flag (design A.1). */
   staff?: boolean;
+  /** Server-attested staff-skin flag (F1c). */
+  staffSkin?: boolean;
   isHuman: boolean;
   aiPolicy: AIPolicy;
   team: 0 | 1 | 2;
@@ -241,6 +243,7 @@ export function createMatchState(
       id: s.id,
       name: s.name,
       staff: s.staff === true,
+      staffSkin: s.staffSkin === true,
       isHuman: s.isHuman,
       aiPolicy: s.aiPolicy,
       team: s.team,

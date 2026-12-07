@@ -770,6 +770,7 @@ function formQueuedMatch(group: QueueEntry[]): void {
       claimed: e.claimed === true,
       sessionId: e.sessionId,
       staff: e.staff === true,
+      staffSkin: e.staffSkin === true,
     };
   });
   const room: LobbyRoomSummary = {
@@ -879,6 +880,7 @@ async function startServer() {
     res.json({
       ...profile,
       staff: staffFlagFor(profile.handle),
+      staffSkin: staffFlagFor(profile.handle),
       // F1b account state the client needs (gate prompt, login
       // copy). Booleans only — the recovery email itself is never
       // in this or any other payload.
@@ -982,6 +984,7 @@ async function startServer() {
       profile: {
         ...profile,
         staff: staffFlagFor(handle),
+        staffSkin: staffFlagFor(handle),
         claimed: true,
         hasPassword: true,
       },
@@ -1249,6 +1252,7 @@ async function startServer() {
     const out = {
       ...updated,
       staff: staffFlagFor(updated.handle),
+      staffSkin: staffFlagFor(updated.handle),
       claimed: isClaimedHandle(updated.handle),
       hasPassword: hasPasswordFor(updated.handle),
     };
@@ -1265,9 +1269,10 @@ async function startServer() {
       typeof req.query.handle === 'string' ? req.query.handle : null;
     const withStaff = <T extends { handle: string }>(
       entry: T
-    ): T & { staff: boolean } => ({
+    ): T & { staff: boolean; staffSkin: boolean } => ({
       ...entry,
       staff: staffFlagFor(entry.handle),
+      staffSkin: staffFlagFor(entry.handle),
     });
     res.json({
       season: seasonNow,
@@ -1428,7 +1433,7 @@ async function startServer() {
       playerCount: 1,
       maxPlayers: 4,
       isPrivate: Boolean(body.isPrivate),
-      players: [{ id: `host-${Date.now()}`, name: hostName, displayName: hostName, color: '#F59E0B', ready: true, claimed: hostClaimed, staff: staffFlagFor(hostName) }],
+      players: [{ id: `host-${Date.now()}`, name: hostName, displayName: hostName, color: '#F59E0B', ready: true, claimed: hostClaimed, staff: staffFlagFor(hostName), staffSkin: staffFlagFor(hostName) }],
       chat: [{ id: `init-${Date.now()}`, sender: 'System', text: `Room ${code} created.`, time: new Date().toTimeString().slice(0, 5) }],
     };
     lobbies.set(code, room);
@@ -1574,6 +1579,7 @@ async function startServer() {
             claimed,
             sessionId,
             staff: staffFlagFor(name),
+            staffSkin: staffFlagFor(name),
           };
           if (replacingPlaceholder) {
             room.players[placeholderIdx] = { id: meta.playerId, ...identity };
@@ -1726,6 +1732,7 @@ async function startServer() {
               ? msg.sessionId
               : undefined,
           staff: staffFlagFor(handle),
+          staffSkin: staffFlagFor(handle),
           color,
           mmr: profile.mmr,
           ranked,

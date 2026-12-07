@@ -1,3 +1,8 @@
+import {
+  GOD_BOLT_COLOR,
+  GOD_HALO_COLOR,
+  resolveAppearance,
+} from './appearance';
 import { ARENA_HEIGHT, ARENA_WIDTH } from './maps';
 import { MatchState, PlayerState, ReplayFrame, RuntimePlatform, SkinStyle } from './types';
 
@@ -561,6 +566,52 @@ function drawSkinOverlay(ctx: CanvasRenderingContext2D, skin: SkinStyle, r: numb
   }
 }
 
+/**
+ * One lightning bolt centred on (cx, cy), `h` tall, tilted by
+ * `tilt` radians. The polygon is the classic zigzag: down-stroke,
+ * notch, return stroke.
+ */
+function drawBolt(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  h: number,
+  tilt: number
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+  ctx.beginPath();
+  ctx.moveTo(0.2 * h, -0.52 * h);
+  ctx.lineTo(-0.24 * h, 0.1 * h);
+  ctx.lineTo(-0.03 * h, 0.1 * h);
+  ctx.lineTo(-0.2 * h, 0.52 * h);
+  ctx.lineTo(0.24 * h, -0.1 * h);
+  ctx.lineTo(0.03 * h, -0.1 * h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * The God skin's markings (F1c): two teal lightning bolts on the
+ * black body — one large, one small. Drawn in the body frame (the
+ * caller has already rotated by p.angle and applied the squash),
+ * exactly where drawSkinOverlay draws for everyone else, so the
+ * bolts ride the body's rotation in play just like every other
+ * skin marking. A soft teal shadow gives them a slight electric
+ * glow against the black.
+ */
+function drawGodBolts(ctx: CanvasRenderingContext2D, r: number): void {
+  ctx.save();
+  ctx.fillStyle = GOD_BOLT_COLOR;
+  ctx.shadowColor = GOD_BOLT_COLOR;
+  ctx.shadowBlur = 7;
+  drawBolt(ctx, -r * 0.3, 0, r * 1.02, -0.16);
+  drawBolt(ctx, r * 0.36, r * 0.08, r * 0.58, 0.22);
+  ctx.restore();
+}
+
 function drawPlayerCircle(ctx: CanvasRenderingContext2D, p: PlayerState, time: number): void {
   ctx.save();
   ctx.translate(p.x, p.y);
@@ -568,6 +619,37 @@ function drawPlayerCircle(ctx: CanvasRenderingContext2D, p: PlayerState, time: n
   // Blink gently if invulnerable
   if (p.invulnTimer > 0 && Math.floor(time * 16) % 2 === 0) {
     ctx.globalAlpha = 0.6;
+  }
+
+  // Appearance (F1c): resolved from the server-attested staffSkin
+  // flag on the seed — never from the name text. For staff this
+  // overrides the body channel only; the weapon tip and trail keep
+  // the picked colour (resolveAppearance pins that split).
+  const appearance = resolveAppearance({
+    staffSkin: p.staffSkin,
+    color: p.loadout.color,
+  });
+
+  // Staff halo (F1c): CONSTANT and strong — a white-teal glow ring
+  // that is always on. Deliberately NOT time-based: it does not
+  // pulse (the pulsing effect is the separate [KNOB] tag glow on
+  // the nameplate below; the halo lives on the knob itself).
+  if (appearance.halo) {
+    ctx.save();
+    ctx.shadowColor = GOD_HALO_COLOR;
+    ctx.shadowBlur = 20;
+    ctx.strokeStyle = 'rgba(153, 246, 228, 0.95)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, p.radius + 9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 26;
+    ctx.strokeStyle = 'rgba(153, 246, 228, 0.4)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, 0, p.radius + 14, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Active Bounce Boost / Chain kinetic weight aura ring
@@ -628,19 +710,27 @@ function drawPlayerCircle(ctx: CanvasRenderingContext2D, p: PlayerState, time: n
   ctx.scale(p.squashX, p.squashY);
   ctx.rotate(p.angle);
 
-  ctx.fillStyle = p.hitFlashTimer > 0 ? '#ffffff' : p.loadout.color;
-  ctx.strokeStyle = p.isHeavy ? '#0f172a' : '#f8fafc';
+  ctx.fillStyle = p.hitFlashTimer > 0 ? '#ffffff' : appearance.bodyColor;
+  ctx.strokeStyle = p.isHeavy
+    ? '#0f172a'
+    : appearance.staffSkin
+      ? GOD_HALO_COLOR
+      : '#f8fafc';
   ctx.lineWidth = p.isHeavy ? 4 : 2.5 + Math.min(2, Math.max(0, p.mass - 1) * 1.4);
   ctx.beginPath();
   ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  drawSkinOverlay(ctx, p.loadout.skin, p.radius);
+  if (appearance.staffSkin) {
+    drawGodBolts(ctx, p.radius);
+  } else {
+    drawSkinOverlay(ctx, p.loadout.skin, p.radius);
+  }
 
   // Subtle directional eye dots oriented toward movement/velocity
   const lookX = Math.max(-1, Math.min(1, p.vx / 260)) * 4;
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = appearance.eyeColor;
   ctx.beginPath();
   ctx.arc(lookX - 5, -3, 2.6, 0, Math.PI * 2);
   ctx.arc(lookX + 5, -3, 2.6, 0, Math.PI * 2);

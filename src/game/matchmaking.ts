@@ -34,6 +34,8 @@ export interface QueueEntry {
   sessionId?: string;
   /** Server-attested staff flag (design A.1). */
   staff?: boolean;
+  /** Server-attested staff-skin flag (F1c). */
+  staffSkin?: boolean;
   color: string;
   /** Server-side MMR at join time (never client-reported). */
   mmr: number;
