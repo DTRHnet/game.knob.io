@@ -110,10 +110,13 @@ task 222's scope.
 
 The task 223 harness exists now (`src/game/bot-playtest.ts`,
 `scripts/run-bot-playtest.ts`; seedBase 7001, 24 mixed + 40 symmetry).
-Gate ran 12 times this day. Original proof run 0/6; after 12 fix rounds **5/6
-pass** (Breaker Yard, Crosswind Flats, The Lift, Pinball Cathedral, The Pit). Reports:
+Gate ran 15 times this day. Original proof run 0/6; after 14 fix rounds **6/6
+pass** (Breaker Yard, Crosswind Flats, The Lift, Pinball Cathedral, The Pit,
+Pipeworks). Reports:
 `docs/bot-playtest-proof-2026-12-07.json` (original) and
-`docs/bot-playtest-rerun<N>-2026-12-07.json` (N = 1..12).
+`docs/bot-playtest-rerun<N>-2026-12-07.json` (N = 1..15; rounds 13-14 are
+Pipeworks-only runs, round 15 is the full 6-map confirmation on the
+round-14 tree).
 
 ### Results by round (passes / failing gates)
 
@@ -132,8 +135,11 @@ pass** (Breaker Yard, Crosswind Flats, The Lift, Pinball Cathedral, The Pit). Re
 | 10 | 5/6 | **Crosswind PASS.** cf-mid Y-mover, stuck 10 -> 0. Pipeworks t/o 50% + stuck 14, recovery 87.9% (jet-height cut raised recovery) |
 | 11 | 5/6 | Pipeworks median 63s + stuck 7 (jet 100 -> 80 px; hover at the jet edge probed, 5 of 7) |
 | 12 | 5/6 | Pipeworks median 71.8s + stuck 4 (jet 80 -> 70 px; hover gone, terrace/crate pin left) |
+| 13 | 5/6 | Pipeworks median 71.8s -> 49s PASSED, stuck 4 -> 14 (crates 40px inward; outer pockets 125 -> 165px; all 14 at (153,544)/(1127,544)) |
+| 14 | 6/6 | **Pipeworks PASS.** Terrace assemblies bob (Y-mover 15/0.8, in phase with pyr-1); stuck 14 -> 0, median 49s -> 42.4s |
+| 15 | 6/6 | Full-gate confirmation on the round-14 tree (no map change); all six pass, other five reproduce round-12 numbers exactly |
 
-### Per-map final state (round 12)
+### Per-map final state (final — round 15, full gate 6/6)
 
 - **Breaker Yard — PASS.** Split main floor + bridge-over-gap (Factory
   pattern) fixed stuck (15 → 0); wider halves (300px) + inward spawns
@@ -153,15 +159,8 @@ pass** (Breaker Yard, Crosswind Flats, The Lift, Pinball Cathedral, The Pit). Re
   chest-to-chest shove at the centre, not edge-pinning. Round 10 made cf-mid a gentle
   Y-mover (range 20, speed 0.8); stuck 10 -> 0. Median 27s, timeout 8.3%, recovery 21.2%
   (thin margin), symmetry 57.5%.
-- **Pipeworks — 2 fails: median 71.8s, stuck 4** (first at (1167,544), ter-r edge by the
-  crate — the terrace/crate pocket pin). Timeout 16.7% passes, recovery 50.8% passes,
-  symmetry 42.5% passes. Round 11's jet-height cut halved the median (119.4s -> 63s) and
-  the pyr-1 Y-mover halved stuck (14 -> 7); round 12's further jet cut (80 -> 70 px) cleared
-  the jet-edge hover but the median moved the wrong way (63s -> 71.8s) while recovery fell to
-  50.8% — the median does not track the jet lever monotonically. Best median was round 11
-  (63s); best stuck is round 12 (4). Next step for a future round: move the crates inward to
-  widen the outer terrace pockets (the remaining stuck mode), and find a median lever other
-  than jet height.
+- **Pipeworks — PASS (round 14, confirmed round 15).** Median 42.4s, timeout 20.8%, recovery 54.7%, stuck 0, symmetry 52.5%, spawn-safety 3.7%, occupancy min 1.9% (pw-pipe-l, thin margin). Round 13 moved the crates 40px inward and the median fell 71.8s -> 49s while stuck rose 4 -> 14 — all 14 were the same chest-to-chest shove at the crate faces, (153,544) and (1127,544), in same-skill matches only. Round 14 gave both terrace assemblies the pyr-1 bob (Y-mover range 15, speed 0.8, terrace and crate in lockstep): stuck 14 -> 0 and the median improved further to 42.4s. The jet-height lever stays exhausted (round 12 proved it non-monotonic); the median was fixed by terrace geometry, not the jet.
+
 ### Engine lessons (for future map authors)
 
 - **Sticky is a glue trap for bots.** Contact with `|nx| > 0.65` sets
@@ -239,6 +238,9 @@ pass** (Breaker Yard, Crosswind Flats, The Lift, Pinball Cathedral, The Pit). Re
   per terrace; stuck 6 -> 24 and timeout 54.2% -> 70.8%. Reverted the same round. Spreading
   spawns only helps if each platform gets at most one spawn per side.
 
+- **Moving the crates inward fixed the median, not the stuck.** Round 13: median 71.8s -> 49s, recovery 50.8% -> 60.2% (attempts 663 -> 820) — the wider outer pockets put more of the fight on the terrace edges, where falls end matches faster. But the stuck mode did not change shape, only frequency (4 -> 14): every incident was the same chest-to-chest shove against a crate face. Pocket width is not a wedge fix; it is a fight-location change.
+- **Bobbing the terrace assemblies breaks the pocket wedge.** Round 14 gave ter-l/ter-r and their crates the same Y-mover params as pyr-1 (range 15, speed 0.8). Mover position is a pure function of timeElapsed, so identical params keep terrace and crate aligned and the whole map breathing in phase; the pipe step varies 15-45px and stays jumpable. Stuck 14 -> 0, median 49s -> 42.4s. Same pattern as cf-mid and pyr-1: a mover breaks a static wedge where width cannot.
+
 ### Full-suite discrepancy (pre-existing, not this cycle's scope)
 
 The harness doc claims 261/261 at commit 7014368; on this tree the full
@@ -253,7 +255,7 @@ isolation). Worth flagging to task 223; not fixed here.
 
 ### Still owed (carried from above, updated)
 
-- **§3.3 gate per map** — 5/6 pass (see above). Pipeworks (median 71.8s + stuck 4) remains — best median was round 11 (63s), best stuck is round 12 (4); the next round should move the crates inward and find a median lever other than jet height. Task 223 owns the harness; task 221 owns the map fixes.
+- **§3.3 gate per map** — **6/6 PASS** (round 15 full-gate confirmation, seedBase 7001, 24 mixed + 40 symmetry). Task 221's map-fix work is done. What remains is the push via imac2, task 222 visual identity, deploy, and rotation (task 206). Task 223 owns the harness; task 221 owned the map fixes.
 - **Pinball Cathedral 120 Hz load check** — still pending task 223.
 - **§5 visual identity (task 222)** — the stepped-pyramid look and the
   sticky-pipe look move to the motif pass; the maps are data-only until
@@ -264,4 +266,5 @@ isolation). Worth flagging to task 223; not fixed here.
   imac2 route (Pi has no GitHub auth; fast-forward is clean, origin/main
   is an ancestor — do not force).
 - **Rotation (task 206)** — ranked still plays Glacier Spire, casual
-  still plays Factory Belts; the pack joins queues once all six pass.
+  still plays Factory Belts; the pack joins queues once Rot lands (all six
+  maps now pass the gate).
