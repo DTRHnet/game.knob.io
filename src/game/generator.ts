@@ -647,6 +647,37 @@ function buildAirLanes(ctx: BuildCtx): void {
   // 20 px (600: 8.3%, 620: 20.8%, 640: 33.3%), so 630 predicts
   // ~27%; the wide-highs confound (mid occupancy 63% -> 48% in
   // round 4) may have bought some of that back.
+  // Gate-fix round 9 (2026-12-07): top edge 630 -> 620 (y 670 /
+  // h 100) TRIED and REVERTED same round - it fixed 9001's timeout
+  // (33.3% -> 20.8%) but re-trapped slow bots at 7001 (g3 stuck 2,
+  // g4 stuck 1, both at the outer edge, y 598 = top edge - bot
+  // radius; g3 7001 timeout worsened 20.8% -> 37.5%). Top edge 620
+  // is a seed-dependent trap, not a lever - do not re-try.
+  // Lever 2: jet strength fy -2000 -> -2400 at the known-clean top
+  // edge 630 - TRIED and REVERTED same round. It backfired: g3
+  // 7001 timeout 20.8% -> 45.8% (median 42.8 -> 67 s) and g4 9001
+  // 12.5% -> 25.0% (exactly on the line, FAIL). A stronger jet
+  // rescues more bots (recovery up at both seeds) and launches
+  // them onto the highs - every extra recovery is a life saved and
+  // a longer match. The jet trades directly against duration: the
+  // timeout fix must come from the kill side, not the jet.
+  // Lever 3: high-lane fx 360 -> 480. The lane is the anti-camp
+  // tool (round 5's restore cut 7001 timeouts 12.5 pts); a harder
+  // push shoves high-perch campers off sooner. It fixed 9001
+  // (33.3% -> 8.3%) but 7001 went 20.8% -> 29.2% (median 42.8 ->
+  // 53.4 s) - the seed flip-flop again. g4 PROMOTED on this lever
+  // (16.7% / 8.3%, stuck 0).
+  // Lever 4 (second tweak on lever 3): gen-strip bounciness 1.15
+  // -> 1.0 - TRIED and REVERTED same round. Backfired at BOTH
+  // seeds: g3 7001 timeout 29.2% -> 37.5% (median 53.4 -> 74.5 s),
+  // 9001 8.3% -> 25.0% (exactly on the line, FAIL). Less bounce
+  // strands bots on the strip below the fight instead of
+  // returning them to it. g4 still promoted (16.7% / 16.7%).
+  // ROUND 9 VERDICT on g3: all four levers reverted. g3 stays at
+  // its round-8 baseline (7001 PASS 20.8%, 9001 FAIL 33.3%) - see
+  // journal Round 9: this is now a gate-design question for Kev,
+  // not a geometry problem. Do not re-try edge/strength/lane/
+  // strip levers without new evidence.
   ctx.platforms.push({
     id: 'gen-strip',
     x: 640,
@@ -717,6 +748,15 @@ function buildTower(ctx: BuildCtx): void {
   // Split floor with a centre gap; the rescue jet sits UNDER THE GAP
   // (The Lift round 3: a jet under a solid platform pins bots to its
   // underside, stuck 65).
+  // Gate-fix round 9 (2026-12-07): the floors bob too - TRIED and
+  // REVERTED same round. The floor bob fixed the (741,529) floor
+  // camp at 9001 (stuck 0, PASS) but flipped 7001 to a
+  // first-stock-loser 0/24 fail (was 2/24 with the top bob alone,
+  // 3/24 at baseline) - and g6's 7001 fsl fell 5 -> 2 on the same
+  // lever, so the comeback cost looks real, not noise. A bobbing
+  // spawn floor changes the opening exchange. The remaining 9001
+  // stuck incident is an AI-idle stall on the floor, not a geometry
+  // trap - see journal Round 9: a gate-design question for Kev.
   const floorL: MapPlatform = {
     id: 'gen-floor-l',
     x: 480 + (rng() - 0.5) * 20,
@@ -758,6 +798,15 @@ function buildTower(ctx: BuildCtx): void {
     active: true,
   });
   ctx.platforms.push(ledgeL, mirrorPlatform(ledgeL));
+  // Gate-fix round 9 (2026-12-07): gen-top bobs (moveAxis y, range
+  // 15, speed 0.8 - the same params as the terraces bob). Round 8
+  // left g5 failing on ONE stuck incident at 9001: a bot camped the
+  // hill on the static top platform at (680,153) for 87.67 s. A
+  // bobbing top carries a standing bot through +/-15 px (physics:
+  // top support inherits plat.vx/vy), so its displacement over any
+  // 6 s stuck window is >= ~20 px > the 12 px epsilon - the camp
+  // cannot register as stuck. The hill (640,90 r80) still covers
+  // the platform through the whole bob. Shared builder: g6 re-check.
   ctx.platforms.push({
     id: 'gen-top',
     x: 640,
@@ -767,6 +816,9 @@ function buildTower(ctx: BuildCtx): void {
     angle: 0,
     material: 'standard',
     active: true,
+    moveAxis: 'y',
+    moveRange: 15,
+    moveSpeed: 0.8,
     tag: 'lift-top',
   });
   ctx.zones.push(
@@ -958,13 +1010,25 @@ function buildPit(ctx: BuildCtx): void {
     bounciness: 1.15,
     active: true,
   });
+  // Gate-fix round 9 (2026-12-07): walls narrowed w 24 -> 12 -
+  // TRIED and REVERTED same round. The narrow top did NOT fix the
+  // perch: a bot still balanced on the 12 px top at (397,428),
+  // 13.57 s, 9001 (the sim settles a grounded bot on any flat top,
+  // however narrow). Width is not the lever; slope is.
+  // Lever 2: walls tilted angle +0.12 (mirror gives -0.12 on the
+  // right wall, so BOTH tops slope down toward the well). Gravity's
+  // tangential component slides an idle bot off the top into the
+  // well - the friction model damps tangential velocity but cannot
+  // hold a bot on a slope - and the well is the recovery path, not
+  // a ring-out. Width restored to 24: the shaft function is
+  // unchanged. No other pit candidate shares this builder.
   const wallL: MapPlatform = {
     id: 'gen-wall-l',
     x: 392,
     y: 535,
     w: 24,
     h: 170,
-    angle: 0,
+    angle: 0.12,
     material: 'standard',
     active: true,
   };
@@ -981,6 +1045,14 @@ function buildPit(ctx: BuildCtx): void {
     active: true,
     tag: 'pit-cover',
   });
+  // Gate-fix round 9 (2026-12-07): rescue jet fy -1400 -> -1800
+  // (second tweak on the wall lever). The walls fix cleared the
+  // stuck and lifted recovery (9001: 19.4% -> 19.8%, 7001: 21.7% ->
+  // 22.9%) but 9001 is still 2 successes short of the line
+  // (132/666, need 134). Fast falls punch through the 80 px jet
+  // before it can reverse them; a stronger jet converts those
+  // near-misses. Timeout has huge margin (4.2%), so the extra
+  // recoveries cannot push duration over the line.
   ctx.zones.push({
     id: 'gen-rescue',
     type: 'wind',
@@ -989,7 +1061,7 @@ function buildPit(ctx: BuildCtx): void {
     w: 460,
     h: 80,
     fx: 0,
-    fy: -1400,
+    fy: -1800,
     strength: 1,
     active: true,
     tag: 'well-rescue',

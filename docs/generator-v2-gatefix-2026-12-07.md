@@ -395,6 +395,129 @@ below the line and sticky walls do).
 - **Verification (final code state):** `npx tsc --noEmit` clean. `npm run build` (vite) succeeds, 461 ms. Generator + harness tests **30/30** (`npx tsx --test src/game/generator.test.ts src/game/bot-playtest.test.ts`). Full suite **276/283** with exactly the 7 known pre-existing server-test fails (room-match forgery #135, F1b matrix #158, link matrix #198, leaderboard forgery #209, staffSkin #269, tag #275, staff-name #276); no spectator-chat flake this run, no new failure. `DEFAULT_GATES` in the round-8 JSON equals the round-7 gates (no threshold changed). `src/game/maps.ts` untouched (0 diff lines). Diff is one geometry line in `buildPinball` (floor w 700 → 640) plus its comment.
 - **Process note:** this round was worked by two agents in parallel on the same Pi tree (a duplicate dispatch after a bridge timeout); the second agent re-tested the floor lever alone, found it strictly better, and reverted the fuse lever. The journal records the full lever trail so the reverted experiment is not lost. No push to GitHub (local commit only, per standing rules).
 
+## Round 9 — gate-fix round (g3/g5/g8), 2026-12-07 ~09:10 EST
+
+- **Starting state:** HEAD 54a840b, tree clean (only pre-existing
+  untracked `dist-portal-staging/` build output, Dec 7 05:48 UTC),
+  Pi load 0.23. Baseline 6/9 PROMOTED (g1, g2, g4, g6, g7, g9).
+  Targets: g3 (timeout 33.3% at 9001), g5 (stuck 1 at 9001),
+  g8 (recovery 19.4% + stuck 1 at 9001). One candidate at a time,
+  full two-seed proof after each lever, shared-builder re-checks
+  (g4 for air-lanes, g6 for tower).
+- **g3 air-lanes — FOUR levers tried, ALL reverted.** Every lever
+  fixes one seed and breaks the other; the timeout rate sits at
+  ~25% true rate with +-8 pt seed noise at n=24, so no lever
+  clears both seeds:
+  - **Lever 1 — jet top edge 630 -> 620** (`docs/generator-v2-gatefix-r9-g3-jet620-2026-12-07.json`):
+    9001 timeout 33.3% -> 20.8% PASS, but 7001 timeout 20.8% ->
+    37.5% (median 42.8 -> 49.8 s) + stuck 2 at (120,598) - the
+    round-4 trap, back (y 598 = top edge - bot radius) - and g4
+    broke at 7001 too (stuck 1 at (136,598)). Top edge 620 is a
+    seed-dependent trap, not a lever; do not re-try.
+  - **Lever 2 — jet fy -2000 -> -2400** (`docs/generator-v2-gatefix-r9-g3-jet2400-2026-12-07.json`):
+    backfired: g3 7001 timeout 20.8% -> 45.8% (median 42.8 -> 67 s),
+    9001 33.3% -> 29.2% (still failing); g4 9001 12.5% -> 25.0%
+    (exactly on the line, FAIL). A stronger jet rescues more bots
+    (recovery up at both seeds) and launches them onto the highs -
+    every extra recovery is a life saved and a longer match. The
+    jet trades directly against duration: the timeout fix must come
+    from the kill side, not the jet.
+  - **Lever 3 — high-lane fx 360 -> 480** (`docs/generator-v2-gatefix-r9-g3-lane480-2026-12-07.json`):
+    g3 9001 timeout 33.3% -> 8.3% PASS, but 7001 20.8% -> 29.2%
+    (median 42.8 -> 53.4 s). g4 PROMOTED on this lever (16.7% /
+    8.3%, stuck 0). Pooled timeouts 9/48 (18.8%) vs baseline
+    13/48 (27.1%) - the best pooled rate of the round, but it
+    still fails 7001, so it is not a fix.
+  - **Lever 4 — gen-strip bounciness 1.15 -> 1.0, on lever 3**
+    (`docs/generator-v2-gatefix-r9-g3-lane480-strip100-2026-12-07.json`):
+    backfired at BOTH seeds: g3 7001 timeout 29.2% -> 37.5%
+    (median 53.4 -> 74.5 s), 9001 8.3% -> 25.0% (exactly on the
+    line, FAIL). Less bounce strands bots on the strip below the
+    fight instead of returning them to it. g4 still promoted.
+  - **Verdict on g3: reverted to the round-8 baseline** (7001 PASS
+    20.8%, 9001 FAIL 33.3%) and left failing. This is now a
+    gate-design question for Kev, not a geometry problem: four
+    levers across four mechanisms (edge, strength, lane force,
+    strip bounce) all flip-flop seeds. The n=24 timeout gate
+    cannot reliably promote a map whose true rate sits at ~25%.
+- **g5 tower — top bob KEPT, floor bob reverted.**
+  - **Lever 1 — gen-top bobs** (moveAxis y, range 15, speed 0.8,
+    the terraces-bob params; `docs/generator-v2-gatefix-r9-g5-topbob-2026-12-07.json`):
+    the (680,153) top-camp is gone. 7001 PASS (median 40.0 s,
+    timeout 20.8%, stuck 0, fsl 2/24); 9001 still FAIL, stuck 1 -
+    but a NEW incident at (741,529), 61.17 s, a bot standing on the
+    static right floor. The bob works: standing bots are carried
+    (physics: top support inherits plat.vx/vy), so displacement
+    over any 6 s window is >= ~20 px > the 12 px epsilon. Kept.
+  - **Lever 2 — floors bob too** (same params;
+    `docs/generator-v2-gatefix-r9-g5-topbob-floorbob-2026-12-07.json`):
+    the floor camp is fixed - 9001 PASS (median 42.6 s, timeout
+    16.7%, stuck 0, fsl 4/24) - but 7001 flips to a
+    first-stock-loser 0/24 FAIL (was 2/24 with the top bob alone,
+    3/24 at baseline), and g6's 7001 fsl fell 5 -> 2 on the same
+    lever, so the comeback cost looks real, not noise: a bobbing
+    spawn floor changes the opening exchange. Reverted.
+  - **Verdict on g5: top bob only.** Final state 7001 PASS /
+    9001 stuck 1 (the (741,529) floor camp). The remaining incident
+    is an AI-idle stall on open floor, not a geometry trap - no
+    wedge, no perch, no hover. One incident per 64 matches at a
+    random location is what the 0-incident stuck gate measures:
+    a gate-design question for Kev (same brittleness as round 6).
+- **g8 pit — PROMOTED.**
+  - **Lever 1 — walls w 24 -> 12** (`docs/generator-v2-gatefix-r9-g8-wall12-2026-12-07.json`):
+    stuck 0 at both seeds and recovery up (9001: 19.4% -> 19.8%,
+    132/666 - still 2 successes short of the line; 7001: 21.7% ->
+    22.9%), but the NEXT run showed a bot can still balance on
+    the 12 px top ((397,428), 13.57 s) - the sim settles a grounded
+    bot on any flat top, however narrow. Width is not the lever;
+    slope is. Reverted.
+  - **Lever 2 — rescue jet fy -1400 -> -1800**
+    (`docs/generator-v2-gatefix-r9-g8-wall12-jet1800-2026-12-07.json`):
+    recovery fixed: 9001 19.8% -> 26.2% (193/736), 7001 22.9% ->
+    28.0%. Fast falls punched through the 80 px jet before it
+    could reverse them. Timeout has huge margin (0-4.2%), so the
+    extra recoveries cost nothing on duration. Kept.
+  - **Lever 3 — walls tilted angle +0.12** (mirror gives -0.12 on
+    the right wall, so BOTH tops slope down toward the well;
+    `docs/generator-v2-gatefix-r9-g8-walltilt-jet1800-2026-12-07.json`):
+    PROMOTED. 7001 PASS (median 40.7 s, timeout 8.3%, recovery
+    25.3%, stuck 0); 9001 PASS (median 38.6 s, timeout 0%,
+    recovery 29.2%, stuck 0). Gravity's tangential component
+    slides an idle bot off the sloped top into the well - the
+    friction model damps tangential velocity but cannot hold a bot
+    on a slope - and the well is the recovery path. Width restored
+    to 24. Kept.
+- **Full two-seed proof** (`docs/generator-v2-gatefix-r9-2026-12-07.json`,
+  generated 2026-12-07 14:35 UTC): **7/9 PROMOTED - g1, g2, g4, g6,
+  g7, g8, g9**; 9/9 pass at 7001 alone. g8 is the round's promotion.
+  Determinism: g1/g2/g3/g4/g7/g9 reproduce their round-8 numbers
+  exactly; g5 reproduces the topbob-only run exactly (7001 PASS,
+  9001 stuck 1 at (741,529)); g6 moves with the shared top bob
+  (7001 median 27.6 -> 31.0 s, timeout 0% -> 4.2%; 9001 median 31.4
+  -> 29.9 s) and still promotes with margin. Still not promoted:
+  g3 (timeout 33.3% at 9001) and g5 (stuck 1 at 9001) - both now
+  gate-design questions for Kev, not geometry work.
+- **Verification (final code state):** `npx tsc --noEmit` clean.
+  `npm run build` (vite) succeeds, 473 ms. Generator + harness
+  tests **30/30** (`npx tsx --test src/game/generator.test.ts
+  src/game/bot-playtest.test.ts`). Full suite **276/283** with
+  exactly the 7 known pre-existing server-test fails (room-match
+  forgery #135, F1b matrix #158, link matrix #198, leaderboard
+  forgery #209, staffSkin #269, tag #275, staff-name #276); no
+  other failure. `DEFAULT_GATES` in the round-9 JSON equals the
+  round-3 baseline (no threshold changed). `src/game/maps.ts`
+  untouched (0 diff lines). Diff is three geometry lines in
+  `buildTower` (gen-top bob), `buildPit` (wall angle 0 -> 0.12,
+  rescue jet fy -1400 -> -1800) plus lever-history comments
+  (including the four reverted g3 levers and the reverted g5 floor
+  bob, so no future round re-tries them blind).
+- **Process note:** this round ran 10 gate invocations (9 lever
+  runs - 4 g3, 2 g5, 3 g8 - plus the full proof). No second agent in the tree this
+  round: HEAD stayed 54a840b and the tree stayed clean throughout
+  (only the pre-existing untracked `dist-portal-staging/`). No push
+  to GitHub (local commit only, per standing rules).
+
+
 ## Notes
 
 - The gate-proof runner writes the JSON without a notes field, so
