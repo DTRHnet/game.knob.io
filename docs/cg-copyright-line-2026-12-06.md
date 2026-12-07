@@ -24,3 +24,8 @@ the CG-B portal build inherits the same string.
 - **Upload zip:** repackaged from this deployed dist (index.html at
   zip root) and headless-proven with the © line visible — see the
   task 197 board note for size + sha256.
+- **Upload zip (this build):** 129,737 bytes, SHA-256
+  5292066ef42ee775a014e4af4900542332324d2f50192c908a8b88372e07a45a —
+  headless Chromium proof: title screen renders, the © line is
+  visible in the rendered DOM, zero console errors. Delivered to
+  ~/workspace/knob-crazygames-upload.zip on the VM (hash-verified).
