@@ -41,8 +41,19 @@ interface WeeklyRow {
   matches: number;
 }
 
+function formatSeasonEnd(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 interface LeaderboardData {
   season: string;
+  seasonStartedAt: string | null;
+  seasonEndsAt: string | null;
   placementMatches: number;
   global: LeaderboardRow[];
   weekly: { mapName: string; entries: WeeklyRow[] };
@@ -918,6 +929,12 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="text-white font-bold text-lg">
                   Rankings — {board?.season ?? profile.season}
+                  {board?.seasonEndsAt ? (
+                    <span className="text-sm font-normal text-slate-400">
+                      {' '}
+                      · ends {formatSeasonEnd(board.seasonEndsAt)}
+                    </span>
+                  ) : null}
                 </h3>
                 <p className="text-xs text-slate-400 max-w-xl">
                   Ratings come only from server-scored ranked matches with

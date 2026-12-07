@@ -62,6 +62,16 @@ import {
   softResetMmr,
   summarizeHandle,
 } from './src/game/ranking';
+import {
+  parseSeasonNumber,
+  seasonForDate,
+  seasonMetaForName,
+} from './src/game/seasons';
+import {
+  adminAuthState,
+  performRollover,
+  previewRollover,
+} from './src/game/rollover';
 import { ArenaMap, LobbyPlayer, LobbyRoomSummary, PlayerProfile, ReplayClip, ReplayFrame, ServerReplaySummary } from './src/game/types';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -195,6 +205,51 @@ function persistSecret(handle: string): void {
   const s = store.profileSecrets[handle];
   if (s) rankingDb.saveSecret(handle, s);
 }
+
+/**
+ * F4 — seasons are a function of the calendar. The stored
+ * season is the exactly-once guard: when the calendar says a
+ * later season than the store, the rollover core archives the
+ * finished season, soft-resets MMRs and advances the store,
+ * once. Called at boot, on leaderboard reads and at the top of
+ * match finishing, so the boundary is crossed by ordinary
+ * traffic — nobody has to remember an endpoint. The calendar
+ * never moves the store backwards (clock skew keeps the
+ * stored season).
+ */
+function syncSeasonWithCalendar(now: Date = new Date()): string {
+  const calendar = seasonForDate(now);
+  const stored = rankingDb.currentSeason();
+  if (calendar.name === stored) {
+    seasonNow = stored;
+    return seasonNow;
+  }
+  if (calendar.number < (parseSeasonNumber(stored) ?? 0)) {
+    console.warn(
+      `Knob.io season sync: calendar says ${calendar.name} but the store is on ${stored}; keeping the stored season`
+    );
+    seasonNow = stored;
+    return seasonNow;
+  }
+  const result = performRollover({
+    db: rankingDb,
+    profiles: store.profiles,
+    saveProfile: persistProfile,
+    finishedSeason: stored,
+    nextSeason: calendar.name,
+    now,
+  });
+  if (result.ok) {
+    saveStore(store);
+    seasonNow = calendar.name;
+    console.log(
+      `Knob.io season rollover: ${result.finishedSeason} -> ${result.season} (calendar sync; archived ${result.archived} standing(s), reset ${result.profilesReset} profile(s))`
+    );
+  }
+  return seasonNow;
+}
+
+syncSeasonWithCalendar();
 
 // [KNOB] staff allowlist (design addendum A.1): exact claimed
 // handles allowed to carry the tag. Loaded once at boot from
@@ -601,6 +656,10 @@ function startRoomMatch(room: LobbyRoomSummary): void {
 function finishRoomMatch(code: string): void {
   const live = roomMatches.get(code);
   if (!live) return;
+  // F4: a match is scored in the season in force when it
+  // finishes — cross the boundary (archive + soft reset)
+  // before this match's MMR moves, never mid-scoring.
+  syncSeasonWithCalendar();
   if (live.simTimer) clearInterval(live.simTimer);
   if (live.snapTimer) clearInterval(live.snapTimer);
   roomMatches.delete(code);
@@ -1275,6 +1334,7 @@ async function startServer() {
   // match log. Public to read — ratings are public — while every write
   // path that feeds it stays server-side.
   app.get('/api/leaderboard', (req, res) => {
+    syncSeasonWithCalendar();
     const matches = rankingDb.listMatches(seasonNow);
     const weeklyMap = getWeeklyRankedMap();
     const handle =
@@ -1288,6 +1348,8 @@ async function startServer() {
     });
     res.json({
       season: seasonNow,
+      seasonStartedAt: seasonMetaForName(seasonNow)?.startedAt ?? null,
+      seasonEndsAt: seasonMetaForName(seasonNow)?.endsAt ?? null,
       placementMatches: PLACEMENT_MATCHES,
       global: buildGlobalBoard(matches, seasonNow).map(withStaff),
       weekly: {
@@ -1306,6 +1368,7 @@ async function startServer() {
   // with at least MAP_PLACEMENT_MATCHES qualifying matches on the
   // map. Public to read, like the headline board.
   app.get('/api/leaderboard/map/:mapId', (req, res) => {
+    syncSeasonWithCalendar();
     const mapName = buildIdToName(store.maps).get(req.params.mapId);
     if (!mapName) {
       res.status(404).json({ error: 'Unknown map' });
@@ -1352,6 +1415,7 @@ async function startServer() {
     }
     res.json({
       season: seasonNow,
+      seasonEndsAt: seasonMetaForName(seasonNow)?.endsAt ?? null,
       mapId: req.params.mapId,
       mapName,
       placementMatches: MAP_PLACEMENT_MATCHES,
@@ -1361,68 +1425,86 @@ async function startServer() {
     });
   });
 
-  // Season rollover (plan §6): archive the finished season's
+  // Season rollover (plan §6 + F4): archive the finished season's
   // standings, soft-reset every MMR toward 1200, advance the season.
   // Operator-only: the endpoint exists only when KNOB_ADMIN_TOKEN is
-  // configured, and demands it in the x-knob-admin header.
+  // configured, and demands it in the x-knob-admin header. The
+  // calendar sync (syncSeasonWithCalendar) is the normal path; this
+  // endpoint is the manual override, and dryRun reports the counts
+  // without mutating anything. The token is only ever compared
+  // (timing-safe, in rollover.ts), never logged.
   app.post('/api/admin/season/rollover', (req, res) => {
-    const adminToken = process.env.KNOB_ADMIN_TOKEN;
-    if (!adminToken) {
+    const auth = adminAuthState(
+      process.env.KNOB_ADMIN_TOKEN,
+      req.header('x-knob-admin') ?? null
+    );
+    if (auth === 'unconfigured') {
       res.status(404).json({ error: 'Not found' });
       return;
     }
-    const presented = Buffer.from(req.header('x-knob-admin') || '');
-    const expected = Buffer.from(adminToken);
-    if (
-      presented.length !== expected.length ||
-      !timingSafeEqual(presented, expected)
-    ) {
+    if (auth === 'denied') {
       res.status(403).json({ error: 'Admin token required' });
       return;
     }
-    const nextSeason = String(
-      (req.body as { nextSeason?: string })?.nextSeason ?? ''
-    ).trim();
-    if (!nextSeason || nextSeason === seasonNow) {
-      res.status(400).json({ error: 'A new season name is required' });
+    syncSeasonWithCalendar();
+    const body = (req.body ?? {}) as {
+      nextSeason?: string;
+      dryRun?: boolean;
+    };
+    const nextSeason = String(body.nextSeason ?? '').trim();
+    const nextNumber = parseSeasonNumber(nextSeason);
+    const currentNumber = parseSeasonNumber(seasonNow);
+    if (
+      nextNumber === null ||
+      currentNumber === null ||
+      nextNumber <= currentNumber
+    ) {
+      res.status(400).json({
+        error: 'A later season name (e.g. "Season 2") is required',
+      });
       return;
     }
-    const finishedSeason = seasonNow;
-    const matches = rankingDb.listMatches(finishedSeason);
-    const ratedHandles = new Set<string>();
-    for (const m of matches) {
-      if (m.rated) for (const e of m.entries) ratedHandles.add(e.handle);
+    if (body.dryRun === true) {
+      const preview = previewRollover({
+        db: rankingDb,
+        profiles: store.profiles,
+        finishedSeason: seasonNow,
+        nextSeason,
+      });
+      if (!preview.ok) {
+        res.status(409).json({ error: preview.reason });
+        return;
+      }
+      res.json({
+        ok: true,
+        dryRun: true,
+        archivedSeason: preview.finishedSeason,
+        season: preview.season,
+        archived: preview.archived,
+        profilesReset: preview.profilesReset,
+      });
+      return;
     }
-    const standings = [...ratedHandles].map((h) => {
-      const s = summarizeHandle(matches, finishedSeason, h);
-      return {
-        handle: h,
-        mmr: s.mmr ?? 1200,
-        wins: s.wins,
-        losses: s.losses,
-        knockouts: s.knockouts,
-        ratedMatches: s.ratedMatches,
-      };
+    const result = performRollover({
+      db: rankingDb,
+      profiles: store.profiles,
+      saveProfile: persistProfile,
+      finishedSeason: seasonNow,
+      nextSeason,
+      now: new Date(),
     });
-    rankingDb.archiveStandings(
-      finishedSeason,
-      standings,
-      new Date().toISOString()
-    );
-    for (const p of Object.values(store.profiles)) {
-      p.mmr = softResetMmr(p.mmr);
-      p.tier = computeRankTier(p.mmr);
-      p.season = nextSeason;
-      rankingDb.saveProfile(p);
+    if (!result.ok) {
+      res.status(409).json({ error: result.reason });
+      return;
     }
     saveStore(store);
-    rankingDb.setSeason(nextSeason);
     seasonNow = nextSeason;
     res.json({
       ok: true,
-      archivedSeason: finishedSeason,
-      season: nextSeason,
-      archived: standings.length,
+      archivedSeason: result.finishedSeason,
+      season: result.season,
+      archived: result.archived,
+      profilesReset: result.profilesReset,
     });
   });
 
