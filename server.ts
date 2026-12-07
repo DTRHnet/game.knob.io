@@ -33,6 +33,7 @@ import {
   displayNameFor,
   findHandleKey,
   isStaffHandle,
+  suggestName,
   validatePlayerName,
   type NameVerdict,
 } from './src/game/names';
@@ -55,6 +56,12 @@ import {
   verifyPassword,
 } from './src/game/passwords';
 import { sendMail } from './src/game/mailer';
+import {
+  CG_GAME_ID_PLACEHOLDER,
+  fetchCgJwks,
+  verifyCgToken,
+  type CgTokenPayload,
+} from './src/game/crazygames';
 import {
   PLACEMENT_MATCHES,
   buildGlobalBoard,
@@ -379,6 +386,144 @@ const loginNameLimiter = new AttemptLimiter(5, 10 * 60 * 1000);
 const loginIpLimiter = new AttemptLimiter(20, 10 * 60 * 1000);
 const resetNameLimiter = new AttemptLimiter(3, 60 * 60 * 1000);
 const resetIpLimiter = new AttemptLimiter(10, 60 * 60 * 1000);
+
+// ── CrazyGames account links (CG-A) ─────────────────────────────
+
+const linkIpLimiter = new AttemptLimiter(20, 10 * 60 * 1000);
+const linkUserLimiter = new AttemptLimiter(15, 10 * 60 * 1000);
+
+/**
+ * The ONE config value for CrazyGames linking: the game's CG ID,
+ * set via env KNOB_CG_GAME_ID (a systemd drop-in in production).
+ * Until Kev registers the game in the developer portal and the
+ * real ID is dropped in, this is the placeholder — and production
+ * tokens fail the strict gameId check in verifyCgToken, by design:
+ * nothing about production linking is claimed until then.
+ */
+const CG_GAME_ID = process.env.KNOB_CG_GAME_ID || CG_GAME_ID_PLACEHOLDER;
+
+/**
+ * Verification keys: the IN_GAME_AUTH JWKS from
+ * userportal.crazygames.com (docs review 2026-12-07 — the old
+ * sdk.crazygames.com/publicKey.json PEM is the deprecated LEGACY
+ * key and is not used). Cached; re-fetched once on a verification
+ * failure in case the key set rotated. Test seam: when
+ * KNOB_CG_JWKS_FILE names a JWKS JSON file, keys come from disk.
+ * Production leaves it unset.
+ */
+const CG_JWKS_FILE = process.env.KNOB_CG_JWKS_FILE || '';
+let cgJwksCache: Awaited<ReturnType<typeof fetchCgJwks>> | null = null;
+
+async function cgJwks(
+  forceRefresh = false
+): Promise<Awaited<ReturnType<typeof fetchCgJwks>>> {
+  if (CG_JWKS_FILE) {
+    if (!cgJwksCache) {
+      cgJwksCache = JSON.parse(fs.readFileSync(CG_JWKS_FILE, 'utf8'));
+    }
+    return cgJwksCache as Awaited<ReturnType<typeof fetchCgJwks>>;
+  }
+  if (!cgJwksCache || forceRefresh) {
+    cgJwksCache = await fetchCgJwks();
+  }
+  return cgJwksCache;
+}
+
+/**
+ * The handle a presented claim token belongs to, or null — the
+ * link flow's possession proof (spec §2.3). The token is checked
+ * against every handle's stored hashes, timing-safe per compare.
+ */
+function findHandleByClaimToken(presented: string): string | null {
+  if (!presented) return null;
+  const presentedBuf = Buffer.from(hashClaimToken(presented));
+  for (const [handle, secrets] of Object.entries(store.profileSecrets)) {
+    for (const secret of secrets) {
+      const secretBuf = Buffer.from(secret);
+      if (
+        secretBuf.length === presentedBuf.length &&
+        timingSafeEqual(secretBuf, presentedBuf)
+      ) {
+        return handle;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Rated history for the both-histories rule: rated matches in ANY
+ * season count — a record is a record, whenever it was earned.
+ */
+function handleHasRatedHistory(handle: string): boolean {
+  const matches = rankingDb.listMatches();
+  const seasons = new Set<string>([seasonNow]);
+  for (const m of matches) if (m.season) seasons.add(m.season);
+  for (const season of seasons) {
+    if (summarizeHandle(matches, season, handle).ratedMatches > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Server-attested CrazyGames display identity for a handle, copied
+ * from its verified link — never from anything a client sends.
+ * Display only; records key on the handle.
+ */
+function cgDisplayFor(handle: string): {
+  cgUsername?: string;
+  cgAvatarUrl?: string;
+} {
+  const link = rankingDb.getLinkByHandle(handle);
+  if (!link || !link.cgUsername) return {};
+  return {
+    cgUsername: link.cgUsername,
+    ...(link.cgAvatarUrl ? { cgAvatarUrl: link.cgAvatarUrl } : {}),
+  };
+}
+
+/** The decorated profile payload the link endpoint answers with —
+ *  the same shape the profile GET serves. */
+function linkProfilePayload(handle: string) {
+  return {
+    ...store.profiles[handle],
+    staff: staffFlagFor(handle),
+    staffSkin: staffFlagFor(handle),
+    claimed: isClaimedHandle(handle),
+    hasPassword: hasPasswordFor(handle),
+  };
+}
+
+/**
+ * Candidate handles for an auto-created link (spec §2.3), best
+ * first: the CG username itself, then numeric suffixes, then
+ * generated names. The winner must pass the name rules AND be
+ * unclaimed — no profile under that handle at all. An unclaimed
+ * guest bucket is NOT adopted: its record belongs to a stranger
+ * until they prove possession with its claim token (case 3).
+ */
+function pickCgHandle(username: string): string | null {
+  const base = String(username ?? '').trim().slice(0, 16);
+  const candidates: string[] = [];
+  if (base) {
+    candidates.push(base);
+    for (let i = 2; i <= 98; i++) {
+      const suffix = String(i);
+      candidates.push(base.slice(0, 16 - suffix.length) + suffix);
+    }
+  }
+  for (let i = 0; i < 8; i++) candidates.push(suggestName());
+  for (const candidate of candidates) {
+    const verdict = validatePlayerName(candidate, {
+      staffAllowlist: STAFF_ALLOWLIST,
+    });
+    if (!verdict.ok) continue;
+    if (canonicalHandle(verdict.name)) continue;
+    return verdict.name;
+  }
+  return null;
+}
+
 // Reset-code lifetime: fifteen minutes in production; the env
 // override exists so tests can exercise the expiry path without
 // waiting (same seam style as KNOB_MAIL_CAPTURE_FILE).
@@ -843,6 +988,8 @@ function formQueuedMatch(group: QueueEntry[]): void {
       sessionId: e.sessionId,
       staff: e.staff === true,
       staffSkin: e.staffSkin === true,
+      cgUsername: e.cgUsername,
+      cgAvatarUrl: e.cgAvatarUrl,
     };
   });
   const room: LobbyRoomSummary = {
@@ -909,6 +1056,36 @@ setInterval(() => {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
+
+  // Portal CORS (CG-A): the CrazyGames-hosted build calls this API
+  // cross-origin. Only CrazyGames origins (any subdomain, https)
+  // are allowed, plus any explicit local-test origins in
+  // KNOB_CORS_EXTRA_ORIGINS. Auth stays header/body-token based —
+  // no cookies are introduced, and no other origin gets anything.
+  const cgOriginRe = /^https:\/\/([a-z0-9-]+\.)*crazygames\.com$/i;
+  const corsExtraOrigins = (process.env.KNOB_CORS_EXTRA_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.use((req, res, next) => {
+    const origin = req.header('Origin');
+    if (
+      origin &&
+      req.path.startsWith('/api/') &&
+      (cgOriginRe.test(origin) || corsExtraOrigins.includes(origin))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Knob-Token');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
 
   // API Routes
   app.get('/api/health', (_req, res) => {
@@ -1271,6 +1448,154 @@ async function startServer() {
     res.json({ ok: true, handle: canon, claimToken: token });
   });
 
+
+  // The CrazyGames link endpoint (CG-A; spec §2.3). Possession of
+  // BOTH credentials — a server-verified CG token and, for an
+  // existing handle, its claim token — is what links an account.
+  // Every verification failure returns the same response (no
+  // oracle); the CG token is never stored; only the link row and
+  // (where issued) claim-token hashes persist.
+  const LINK_VERIFY_FAILED =
+    'That CrazyGames sign-in could not be verified. Try again from the portal.';
+  app.post('/api/profile/link-crazygames', async (req, res) => {
+    const ipKey = `ip:${req.ip ?? 'unknown'}`;
+    if (!linkIpLimiter.try(ipKey)) {
+      res.status(429).json({ error: TOO_MANY_ATTEMPTS_MESSAGE });
+      return;
+    }
+    const body = (req.body ?? {}) as { cgToken?: string; claimToken?: string };
+    let payload: CgTokenPayload;
+    try {
+      const jwks = await cgJwks();
+      try {
+        payload = verifyCgToken(body.cgToken, jwks, CG_GAME_ID);
+      } catch {
+        // One re-fetch + retry: the JWKS may have rotated (a new
+        // kid this server has not cached yet).
+        payload = verifyCgToken(body.cgToken, await cgJwks(true), CG_GAME_ID);
+      }
+    } catch {
+      res.status(401).json({ error: LINK_VERIFY_FAILED });
+      return;
+    }
+    if (!linkUserLimiter.try(`cg:${payload.userId}`)) {
+      res.status(429).json({ error: TOO_MANY_ATTEMPTS_MESSAGE });
+      return;
+    }
+    const presentedClaim =
+      typeof body.claimToken === 'string' ? body.claimToken : '';
+    const presentedHandle = presentedClaim
+      ? findHandleByClaimToken(presentedClaim)
+      : null;
+
+    const existing = rankingDb.getLinkByCgUser(payload.userId);
+    if (existing) {
+      rankingDb.updateLinkDisplay(
+        payload.userId,
+        payload.username,
+        payload.profilePictureUrl
+      );
+      const canon = canonicalHandle(existing.handle) ?? existing.handle;
+      if (
+        presentedHandle &&
+        (canonicalHandle(presentedHandle) ?? presentedHandle) !== canon
+      ) {
+        // Already linked, and this browser offered a DIFFERENT
+        // established handle. When both carry rated history there
+        // is no honest automatic answer (spec §2.3): refuse plainly
+        // — records are never merged or rewritten automatically.
+        if (
+          handleHasRatedHistory(presentedHandle) &&
+          handleHasRatedHistory(canon)
+        ) {
+          res.status(409).json({
+            error:
+              `This CrazyGames account is already linked to ${canon}, and ` +
+              `${presentedHandle} has its own ranked record. The two records ` +
+              'are never merged automatically — play on the linked name, or ' +
+              'ask for help if you need a person to sort it out.',
+            code: 'both-histories',
+          });
+          return;
+        }
+      }
+      // Repeat launch / lost device: the link IS the identity, so
+      // this browser gets a fresh claim token and every other
+      // browser rotates out — the CG account is the recovery path.
+      const claimToken = rotateAllClaimTokens(canon);
+      res.json({
+        ok: true,
+        linked: 'existing',
+        handle: canon,
+        claimToken,
+        profile: linkProfilePayload(canon),
+      });
+      return;
+    }
+
+    if (presentedClaim) {
+      if (!presentedHandle) {
+        res.status(400).json({
+          error:
+            'That saved sign-in for an existing name did not check out. ' +
+            'You can keep playing as a guest, or link from the browser ' +
+            'that holds the name.',
+        });
+        return;
+      }
+      const canon = canonicalHandle(presentedHandle) ?? presentedHandle;
+      if (rankingDb.getLinkByHandle(canon)) {
+        res.status(409).json({
+          error: 'That name is already linked to a different CrazyGames account.',
+          code: 'handle-linked',
+        });
+        return;
+      }
+      rankingDb.createLink({
+        cgUserId: payload.userId,
+        handle: canon,
+        cgUsername: payload.username,
+        cgAvatarUrl: payload.profilePictureUrl,
+        linkedAt: new Date().toISOString(),
+      });
+      res.json({
+        ok: true,
+        linked: 'existing-handle',
+        handle: canon,
+        profile: linkProfilePayload(canon),
+      });
+      return;
+    }
+
+    // First contact: auto-create a claimed, linked profile from
+    // the CG username. The CG account is the credential for it —
+    // the 'existing' case above is its sign-in from now on.
+    const handle = pickCgHandle(payload.username);
+    if (!handle) {
+      res.status(500).json({
+        error: 'Could not create a name from your CrazyGames username — please try again.',
+      });
+      return;
+    }
+    getOrCreateProfile(handle);
+    persistProfile(handle);
+    const claimToken = issueClaimToken(handle);
+    rankingDb.createLink({
+      cgUserId: payload.userId,
+      handle,
+      cgUsername: payload.username,
+      cgAvatarUrl: payload.profilePictureUrl,
+      linkedAt: new Date().toISOString(),
+    });
+    res.json({
+      ok: true,
+      linked: 'created',
+      handle,
+      claimToken,
+      profile: linkProfilePayload(handle),
+    });
+  });
+
   app.post('/api/profile', (req, res) => {
     const incoming = req.body as Partial<PlayerProfile> & {
       handle: string;
@@ -1592,7 +1917,7 @@ async function startServer() {
       playerCount: 1,
       maxPlayers: 4,
       isPrivate: Boolean(body.isPrivate),
-      players: [{ id: `host-${Date.now()}`, name: hostName, displayName: hostName, color: '#F59E0B', ready: true, claimed: hostClaimed, staff: staffFlagFor(hostName), staffSkin: staffFlagFor(hostName) }],
+      players: [{ id: `host-${Date.now()}`, name: hostName, displayName: hostName, color: '#F59E0B', ready: true, claimed: hostClaimed, staff: staffFlagFor(hostName), staffSkin: staffFlagFor(hostName), ...cgDisplayFor(hostName) }],
       chat: [{ id: `init-${Date.now()}`, sender: 'System', text: `Room ${code} created.`, time: new Date().toTimeString().slice(0, 5) }],
     };
     lobbies.set(code, room);
@@ -1739,6 +2064,7 @@ async function startServer() {
             sessionId,
             staff: staffFlagFor(name),
             staffSkin: staffFlagFor(name),
+            ...cgDisplayFor(name),
           };
           if (replacingPlaceholder) {
             room.players[placeholderIdx] = { id: meta.playerId, ...identity };
@@ -1892,6 +2218,7 @@ async function startServer() {
               : undefined,
           staff: staffFlagFor(handle),
           staffSkin: staffFlagFor(handle),
+          ...cgDisplayFor(handle),
           color,
           mmr: profile.mmr,
           ranked,

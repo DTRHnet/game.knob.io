@@ -17,3 +17,4 @@ coverage/
 .knob_ranking.sqlite
 .knob_ranking.sqlite-wal
 .knob_ranking.sqlite-shm
+dist-portal/

@@ -37,6 +37,11 @@ export interface PlayerSeed {
   staff?: boolean;
   /** Server-attested staff-skin flag (F1c). */
   staffSkin?: boolean;
+  /** Server-attested CrazyGames display identity (CG-A): the
+   *  portal build renders this name over the knob; records key on
+   *  the seat's handle, never on the seed. */
+  cgUsername?: string;
+  cgAvatarUrl?: string;
   isHuman: boolean;
   aiPolicy: AIPolicy;
   team: 0 | 1 | 2;

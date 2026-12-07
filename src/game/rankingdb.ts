@@ -73,6 +73,35 @@ interface EntryRow {
 /** How many server replays are kept (newest first). */
 export const MAX_SERVER_REPLAYS = 20;
 
+/**
+ * One CrazyGames account link (CG-A; spec §2.3): the verified CG
+ * user id bound to exactly one claimed knob handle, unique both
+ * ways (the PRIMARY KEY and the UNIQUE handle). The CG username /
+ * avatar are display data copied from the VERIFIED token at link
+ * time (refreshed on every link call) so room payloads can show
+ * them without trusting anything the client sends; the handle
+ * remains the identity and board key. Like credentials, links are
+ * server-side data — they are never part of a profile document.
+ */
+export interface AccountLink {
+  cgUserId: string;
+  handle: string;
+  cgUsername: string;
+  cgAvatarUrl: string;
+  linkedAt: string;
+}
+
+
+function rowToAccountLink(row: Record<string, unknown>): AccountLink {
+  return {
+    cgUserId: String(row.cg_user_id ?? ''),
+    handle: String(row.handle ?? ''),
+    cgUsername: String(row.cg_username ?? ''),
+    cgAvatarUrl: String(row.cg_avatar_url ?? ''),
+    linkedAt: String(row.linked_at ?? ''),
+  };
+}
+
 export class RankingDb {
   private db: DatabaseSync;
 
@@ -139,6 +168,13 @@ export class RankingDb {
         played_at TEXT NOT NULL,
         summary TEXT NOT NULL,
         payload TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS account_links (
+        cg_user_id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL UNIQUE,
+        cg_username TEXT NOT NULL DEFAULT '',
+        cg_avatar_url TEXT NOT NULL DEFAULT '',
+        linked_at TEXT NOT NULL
       );
     `);
     this.migrateMatchResultsMode();
@@ -304,6 +340,48 @@ export class RankingDb {
         new Date().toISOString()
       );
   }
+
+  /** The link for a CrazyGames user id, or null. */
+  getLinkByCgUser(cgUserId: string): AccountLink | null {
+    const row = this.db
+      .prepare(
+        'SELECT cg_user_id, handle, cg_username, cg_avatar_url, linked_at FROM account_links WHERE cg_user_id = ?'
+      )
+      .get(cgUserId) as Record<string, unknown> | undefined;
+    return row ? rowToAccountLink(row) : null;
+  }
+
+  /** The link for a knob handle (case-insensitive), or null. */
+  getLinkByHandle(handle: string): AccountLink | null {
+    const row = this.db
+      .prepare(
+        'SELECT cg_user_id, handle, cg_username, cg_avatar_url, linked_at FROM account_links WHERE lower(handle) = lower(?)'
+      )
+      .get(handle) as Record<string, unknown> | undefined;
+    return row ? rowToAccountLink(row) : null;
+  }
+
+  /**
+   * Create a link. Uniqueness is enforced by the schema (cg_user_id
+   * PRIMARY KEY, handle UNIQUE); callers pre-check both directions
+   * and treat a constraint throw as a lost race, never as data.
+   */
+  createLink(link: AccountLink): void {
+    this.db
+      .prepare(
+        'INSERT INTO account_links (cg_user_id, handle, cg_username, cg_avatar_url, linked_at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(link.cgUserId, link.handle, link.cgUsername, link.cgAvatarUrl, link.linkedAt);
+  }
+
+  /** Refresh the display fields copied from the latest verified
+   *  token (CG usernames/avatars can change; the link cannot). */
+  updateLinkDisplay(cgUserId: string, cgUsername: string, cgAvatarUrl: string): void {
+    this.db
+      .prepare('UPDATE account_links SET cg_username = ?, cg_avatar_url = ? WHERE cg_user_id = ?')
+      .run(cgUsername, cgAvatarUrl, cgUserId);
+  }
+
 
   // ── Append-only match record ─────────────────────────────────────
 

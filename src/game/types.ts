@@ -613,6 +613,12 @@ export interface LobbyPlayer {
   staff?: boolean;
   /** Server-attested staff-skin flag (F1c) — drives the God skin. */
   staffSkin?: boolean;
+  /** Server-attested CrazyGames display identity (CG-A): copied
+   *  from the verified link, never from anything the client sends.
+   *  Display only — records key on `name`. The portal build shows
+   *  the CG username; the home build shows the handle. */
+  cgUsername?: string;
+  cgAvatarUrl?: string;
 }
 
 export interface LobbyRoomSummary {

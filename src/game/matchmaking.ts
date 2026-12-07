@@ -36,6 +36,9 @@ export interface QueueEntry {
   staff?: boolean;
   /** Server-attested staff-skin flag (F1c). */
   staffSkin?: boolean;
+  /** Server-attested CrazyGames display identity (CG-A). */
+  cgUsername?: string;
+  cgAvatarUrl?: string;
   color: string;
   /** Server-side MMR at join time (never client-reported). */
   mmr: number;

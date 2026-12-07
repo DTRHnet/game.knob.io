@@ -158,6 +158,8 @@ export class RoomMatch {
         name: p.displayName ?? p.name,
         staff: p.staff === true,
         staffSkin: p.staffSkin === true,
+        cgUsername: p.cgUsername,
+        cgAvatarUrl: p.cgAvatarUrl,
         isHuman: true,
         aiPolicy: 'brawler',
         team: mode === 'ctf' ? 1 : 0,
