@@ -6,6 +6,12 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import { BUILTIN_MAPS, getDailyChallengeMap, getWeeklyRankedMap } from './src/game/maps';
+import {
+  applyMatchToMapStats,
+  buildIdToName,
+  buildNameToId,
+  foldMapStats,
+} from './src/game/mapstats';
 import { RoomMatch } from './src/game/matchroom';
 import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
 import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
@@ -105,6 +111,30 @@ if (rankingDb.countProfiles() === 0) {
 }
 store.profiles = rankingDb.loadProfiles();
 store.profileSecrets = rankingDb.loadSecrets();
+
+// F2 fold (design §4.5): per-map stats move from display-name keys to
+// stable map-id keys. foldMapStats is idempotent, so this is a no-op
+// on every boot after the first; rows for maps the server no longer
+// knows keep their key, so no recorded history vanishes.
+{
+  const nameToId = buildNameToId(store.maps);
+  const idToName = buildIdToName(store.maps);
+  let foldedProfiles = 0;
+  for (const p of Object.values(store.profiles)) {
+    const beforeJson = JSON.stringify(p.mapStats ?? {});
+    p.mapStats = foldMapStats(p.mapStats ?? {}, nameToId, idToName);
+    if (JSON.stringify(p.mapStats) !== beforeJson) {
+      rankingDb.saveProfile(p);
+      foldedProfiles += 1;
+    }
+  }
+  if (foldedProfiles > 0) {
+    saveStore(store);
+    console.log(
+      `Knob.io F2 fold: migrated mapStats to map-id keys for ${foldedProfiles} profile(s)`
+    );
+  }
+}
 let seasonNow = rankingDb.currentSeason();
 
 function persistProfile(handle: string): void {
@@ -491,15 +521,7 @@ function finishRoomMatch(code: string): void {
     } else {
       profile.casualWins += r.won ? 1 : 0;
     }
-    const mapStat = profile.mapStats[match.state.map.name] ?? {
-      played: 0,
-      wins: 0,
-      knockouts: 0,
-    };
-    mapStat.played += 1;
-    mapStat.wins += r.won ? 1 : 0;
-    mapStat.knockouts += r.knockouts;
-    profile.mapStats[match.state.map.name] = mapStat;
+    applyMatchToMapStats(profile.mapStats, match.state.map, r);
 
     if (rated) {
       mmrBeforeByHandle[r.name] = profile.mmr;
