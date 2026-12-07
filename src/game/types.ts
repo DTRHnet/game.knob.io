@@ -569,6 +569,11 @@ export interface PlayerProfile {
   /** Server-attested staff flag (design A.1): present only on a
    *  verified claimed profile whose handle is allowlisted. */
   staff?: boolean;
+  /** Server-attested account state (F1b): the handle is claimed,
+   *  and whether the account has a password yet. Booleans only —
+   *  credential material never rides on a profile. */
+  claimed?: boolean;
+  hasPassword?: boolean;
   region: string;
   mmr: number;
   tier: RankTier;

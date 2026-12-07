@@ -36,6 +36,7 @@ import { SERVER_REGION } from './game/profile';
 import type { NetSnapshot } from './game/netmatch';
 import { CameraView, cameraLeadOffset, renderMatchCanvas } from './game/renderer';
 import { PickSheet, type PickSheetSubmission } from './components/PickSheet';
+import { PasswordPrompt } from './components/PasswordPrompt';
 import {
   GATE_STORAGE_KEY,
   claimTokenKey,
@@ -287,6 +288,9 @@ export default function App() {
   );
   const gateChoiceRef = useRef<GateChoice | null>(gateChoice);
   const [pickSheetOpen, setPickSheetOpen] = useState(false);
+  // F1b: the set-a-password prompt for pre-password claims.
+  const [pwPromptOpen, setPwPromptOpen] = useState(false);
+  const [pwPromptHandle, setPwPromptHandle] = useState('');
   const [gateNotice, setGateNotice] = useState<string | null>(null);
   const pendingPlayRef = useRef<(() => void) | null>(null);
   const sessionIdRef = useRef<string>('');
@@ -329,6 +333,20 @@ export default function App() {
         .then((r) => r.json())
         .then((p) => {
           if (p?.handle) setProfile(p);
+          // F1b: a claimed account with no password yet gets the
+          // set-a-password prompt, once per browser (snoozable
+          // via the prompt's Later button). The token keeps
+          // working regardless — nobody is locked out.
+          if (
+            savedGate.claimed &&
+            p?.claimed &&
+            p?.hasPassword === false &&
+            window.localStorage.getItem(claimTokenKey(p.handle)) &&
+            !window.localStorage.getItem(`knob.pwPrompt.snoozed.${p.handle}`)
+          ) {
+            setPwPromptHandle(p.handle);
+            setPwPromptOpen(true);
+          }
         })
         .catch(() => {});
     }
@@ -1330,6 +1348,53 @@ export default function App() {
   // the profile, and run whatever play action opened the sheet.
   const handlePickSheetSubmit = useCallback(
     async (sub: PickSheetSubmission): Promise<string | null> => {
+      // Log-in mode (F1b): name + password, and the server issues
+      // THIS browser its own claim token — other browsers keep
+      // theirs. The account's saved profile (and its colour)
+      // becomes this browser's identity.
+      if (sub.login) {
+        try {
+          const res = await fetch('/api/profile/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              handle: sub.name,
+              password: sub.password,
+            }),
+          });
+          const data = (await res.json()) as {
+            handle?: string;
+            claimToken?: string;
+            error?: string;
+            profile?: PlayerProfile;
+          };
+          if (!res.ok || !data.claimToken || !data.handle || !data.profile) {
+            return data.error || "That name and password don't match.";
+          }
+          window.localStorage.setItem(
+            claimTokenKey(data.handle),
+            data.claimToken
+          );
+          const choice: GateChoice = {
+            name: data.handle,
+            color: data.profile.loadout.color,
+            claimed: true,
+            nameChosen: true,
+            colourChosen: true,
+          };
+          saveGate(window.localStorage, choice);
+          gateChoiceRef.current = choice;
+          setGateChoice(choice);
+          setProfile(data.profile);
+          setPickSheetOpen(false);
+          const run = pendingPlayRef.current;
+          pendingPlayRef.current = null;
+          if (run) run();
+          return null;
+        } catch {
+          return 'Could not reach the server to log in.';
+        }
+      }
       let handle = sub.name;
       let claimed = false;
       if (sub.claim) {
@@ -1337,7 +1402,11 @@ export default function App() {
           const res = await fetch('/api/profile/claim', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ handle: sub.name }),
+            body: JSON.stringify({
+              handle: sub.name,
+              password: sub.password,
+              email: sub.email,
+            }),
           });
           const data = (await res.json()) as {
             handle?: string;
@@ -1403,6 +1472,52 @@ export default function App() {
     },
     [claimTokenFor]
   );
+
+  // The set-a-password prompt's submit (F1b): the browser's own
+  // claim token is the proof; the server stores only the hash.
+  const handleSetPassword = useCallback(
+    async (password: string, email?: string): Promise<string | null> => {
+      const handle = pwPromptHandle;
+      const token = claimTokenFor(handle);
+      if (!token) {
+        return 'This browser no longer holds the claim for that name.';
+      }
+      try {
+        const res = await fetch('/api/profile/set-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            handle,
+            claimToken: token,
+            password,
+            email,
+          }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) {
+          return data.error || 'That password could not be set.';
+        }
+        setPwPromptOpen(false);
+        if (profileRef.current.handle === handle) {
+          setProfile({ ...profileRef.current, hasPassword: true });
+        }
+        return null;
+      } catch {
+        return 'Could not reach the server.';
+      }
+    },
+    [pwPromptHandle, claimTokenFor]
+  );
+
+  const handlePwPromptLater = useCallback(() => {
+    if (pwPromptHandle) {
+      window.localStorage.setItem(
+        `knob.pwPrompt.snoozed.${pwPromptHandle}`,
+        '1'
+      );
+    }
+    setPwPromptOpen(false);
+  }, [pwPromptHandle]);
 
   const handleCreateLobby = async (opts: { isPrivate: boolean; name: string }) => {
     // The gate (F1): creating a room is a play path too.
@@ -1664,6 +1779,13 @@ export default function App() {
       )}
 
       {pickSheetOpen && <PickSheet onSubmit={handlePickSheetSubmit} />}
+      {pwPromptOpen && (
+        <PasswordPrompt
+          handle={pwPromptHandle}
+          onSet={handleSetPassword}
+          onLater={handlePwPromptLater}
+        />
+      )}
 
       {gateNotice && !pickSheetOpen && (
         <div className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-lg border border-[#FF4D3D]/60 bg-[#141B2A] px-4 py-3 text-sm text-slate-100 shadow-2xl">

@@ -164,7 +164,7 @@ async function claim(
   const res = await fetch(`${BASE}/api/profile/claim`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ handle }),
+    body: JSON.stringify({ handle, password: 'test-password-1' }),
   });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }

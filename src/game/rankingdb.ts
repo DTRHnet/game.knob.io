@@ -26,6 +26,20 @@ import { DatabaseSync } from 'node:sqlite';
 import type { PlayerProfile, ServerReplay, ServerReplaySummary } from './types';
 import { DEFAULT_SEASON, type RecordedMatch } from './ranking';
 
+/**
+ * One claimed account's credential record (F1b): the password
+ * hash (salted scrypt, see passwords.ts), the optional recovery
+ * email and any in-flight reset code (hashed, expiring). Kept in
+ * its own table, apart from profiles: a profile is a public
+ * document, a credential never leaves the server.
+ */
+export interface AccountCredential {
+  passwordHash: string | null;
+  recoveryEmail: string | null;
+  resetCodeHash: string | null;
+  resetExpiresAt: number | null;
+}
+
 export interface ArchivedStanding {
   handle: string;
   mmr: number;
@@ -101,6 +115,14 @@ export class RankingDb {
       );
       CREATE INDEX IF NOT EXISTS idx_entries_handle
         ON result_entries(handle);
+      CREATE TABLE IF NOT EXISTS profile_credentials (
+        handle TEXT PRIMARY KEY,
+        password_hash TEXT,
+        recovery_email TEXT,
+        reset_code_hash TEXT,
+        reset_expires_at INTEGER,
+        updated_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS season_archive (
         season TEXT NOT NULL,
         handle TEXT NOT NULL,
@@ -206,22 +228,81 @@ export class RankingDb {
       .run(profile.handle, JSON.stringify(profile), new Date().toISOString());
   }
 
-  loadSecrets(): Record<string, string> {
-    const out: Record<string, string> = {};
+  loadSecrets(): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
     const rows = this.db
       .prepare('SELECT handle, token_hash FROM profile_secrets')
       .all() as unknown as Array<{ handle: string; token_hash: string }>;
-    for (const row of rows) out[row.handle] = row.token_hash;
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.token_hash) as unknown;
+        out[row.handle] = Array.isArray(parsed)
+          ? parsed.filter((h): h is string => typeof h === 'string')
+          : [row.token_hash];
+      } catch {
+        out[row.handle] = [row.token_hash];
+      }
+    }
     return out;
   }
 
-  saveSecret(handle: string, tokenHash: string): void {
+  saveSecret(handle: string, tokenHashes: string[]): void {
     this.db
       .prepare(
         'INSERT INTO profile_secrets (handle, token_hash) VALUES (?, ?) ' +
           'ON CONFLICT(handle) DO UPDATE SET token_hash = excluded.token_hash'
       )
-      .run(handle, tokenHash);
+      .run(handle, JSON.stringify(tokenHashes));
+  }
+
+  // ── Account credentials (F1b) ─────────────────────────────────
+
+  loadCredentials(): Record<string, AccountCredential> {
+    const out: Record<string, AccountCredential> = {};
+    const rows = this.db
+      .prepare(
+        'SELECT handle, password_hash, recovery_email, reset_code_hash, ' +
+          'reset_expires_at FROM profile_credentials'
+      )
+      .all() as unknown as Array<{
+      handle: string;
+      password_hash: string | null;
+      recovery_email: string | null;
+      reset_code_hash: string | null;
+      reset_expires_at: number | null;
+    }>;
+    for (const row of rows) {
+      out[row.handle] = {
+        passwordHash: row.password_hash,
+        recoveryEmail: row.recovery_email,
+        resetCodeHash: row.reset_code_hash,
+        resetExpiresAt: row.reset_expires_at,
+      };
+    }
+    return out;
+  }
+
+  saveCredential(handle: string, cred: AccountCredential): void {
+    this.db
+      .prepare(
+        'INSERT INTO profile_credentials ' +
+          '(handle, password_hash, recovery_email, reset_code_hash, ' +
+          'reset_expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ' +
+          'ON CONFLICT(handle) DO UPDATE SET ' +
+          'password_hash = excluded.password_hash, ' +
+          'recovery_email = excluded.recovery_email, ' +
+          'reset_code_hash = excluded.reset_code_hash, ' +
+          'reset_expires_at = excluded.reset_expires_at, ' +
+          'updated_at = excluded.updated_at'
+      )
+      .run(
+        handle,
+        cred.passwordHash,
+        cred.recoveryEmail,
+        cred.resetCodeHash,
+        cred.resetExpiresAt,
+        new Date().toISOString()
+      );
   }
 
   // ── Append-only match record ─────────────────────────────────────

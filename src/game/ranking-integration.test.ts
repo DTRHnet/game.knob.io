@@ -193,7 +193,7 @@ test(
       const claim = await fetch(`${server.base}/api/profile/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ handle: 'Carol' }),
+        body: JSON.stringify({ handle: 'Carol', password: 'test-password-1' }),
       });
       assert.equal(claim.status, 200);
       const { claimToken } = (await claim.json()) as { claimToken: string };
@@ -272,7 +272,7 @@ test(
         const claim = await fetch(`${server.base}/api/profile/claim`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ handle }),
+          body: JSON.stringify({ handle, password: 'test-password-1' }),
         });
         assert.equal(claim.status, 200);
         tokens[handle] = ((await claim.json()) as { claimToken: string }).claimToken;

@@ -29,7 +29,24 @@ import {
   type NameVerdict,
 } from './src/game/names';
 import { fileURLToPath } from 'node:url';
-import { RankingDb } from './src/game/rankingdb';
+import { RankingDb, type AccountCredential } from './src/game/rankingdb';
+import {
+  AttemptLimiter,
+  INVALID_EMAIL_MESSAGE,
+  LOGIN_FAILED_MESSAGE,
+  RESET_CODE_FAILED_MESSAGE,
+  RESET_CODE_TTL_MS,
+  TOO_MANY_ATTEMPTS_MESSAGE,
+  generateResetCode,
+  hashPassword,
+  hashResetCode,
+  isValidEmail,
+  maskEmail,
+  passwordProblem,
+  resetCodeMatches,
+  verifyPassword,
+} from './src/game/passwords';
+import { sendMail } from './src/game/mailer';
 import {
   PLACEMENT_MATCHES,
   buildGlobalBoard,
@@ -46,9 +63,10 @@ const DATA_FILE = path.resolve(process.cwd(), '.knob_store.json');
 interface StoreData {
   maps: ArenaMap[];
   profiles: Record<string, PlayerProfile>;
-  /** sha256 hashes of per-handle claim tokens (plan §6 identity). The
-   *  token itself is only ever held by the claiming browser. */
-  profileSecrets: Record<string, string>;
+  /** sha256 hashes of per-handle claim tokens (plan §6 identity),
+   *  one entry per browser the account is signed in on (F1b). The
+   *  tokens themselves are only ever held by the browsers. */
+  profileSecrets: Record<string, string[]>;
   replays: ReplayClip[];
   reports: Array<{ id: string; target: string; reason: string; createdAt: string }>;
 }
@@ -60,6 +78,13 @@ function loadStore(): StoreData {
       const parsed = JSON.parse(raw) as StoreData;
       // Stores written before claim tokens existed have no secrets map.
       if (!parsed.profileSecrets) parsed.profileSecrets = {};
+      // Stores written before F1b hold ONE hash per handle; tokens
+      // are per-browser lists now — wrap the legacy hash, lose nothing.
+      for (const [handle, value] of Object.entries(parsed.profileSecrets)) {
+        if (typeof value === 'string') {
+          (parsed.profileSecrets as Record<string, unknown>)[handle] = [value];
+        }
+      }
       return parsed;
     }
   } catch {
@@ -111,6 +136,18 @@ if (rankingDb.countProfiles() === 0) {
 }
 store.profiles = rankingDb.loadProfiles();
 store.profileSecrets = rankingDb.loadSecrets();
+
+// Account credentials (F1b): password hashes + recovery emails,
+// in their own store — never part of a profile document, never
+// served in any payload (the masked hint is the only way back out,
+// and only to a token-holding browser; see /api/profile/account).
+const credentials: Record<string, AccountCredential> =
+  rankingDb.loadCredentials();
+
+function persistCredential(handle: string): void {
+  const c = credentials[handle];
+  if (c) rankingDb.saveCredential(handle, c);
+}
 
 // F2 fold (design §4.5): per-map stats move from display-name keys to
 // stable map-id keys. foldMapStats is idempotent, so this is a no-op
@@ -180,18 +217,14 @@ function canonicalHandle(handle: string): string | null {
 
 function isClaimedHandle(handle: string): boolean {
   const canon = canonicalHandle(handle) ?? handle;
-  return Boolean(store.profileSecrets[canon]);
+  return (store.profileSecrets[canon] ?? []).length > 0;
 }
 
 /** Server-attested staff flag: allowlisted AND claimed. Computed
  *  at serve time, never stored, never trusted from a client. */
 function staffFlagFor(handle: string): boolean {
   const canon = canonicalHandle(handle) ?? handle;
-  return isStaffHandle(
-    canon,
-    Boolean(store.profileSecrets[canon]),
-    STAFF_ALLOWLIST
-  );
+  return isStaffHandle(canon, isClaimedHandle(canon), STAFF_ALLOWLIST);
 }
 
 /** Refusal copy when a tagged, allowlisted name is presented
@@ -209,7 +242,7 @@ function unclaimedStaffNameRefusal(handle: string): string | null {
   if (
     containsStaffTag(canon) &&
     STAFF_ALLOWLIST.includes(canon) &&
-    !store.profileSecrets[canon]
+    !isClaimedHandle(canon)
   ) {
     return STAFF_NAME_UNCLAIMED_MESSAGE;
   }
@@ -220,9 +253,73 @@ function unclaimedStaffNameRefusal(handle: string): string | null {
 function claimTokenValid(handle: string, presented: unknown): boolean {
   if (typeof presented !== 'string' || !presented) return false;
   const canon = canonicalHandle(handle) ?? handle;
-  const secret = store.profileSecrets[canon];
-  return Boolean(secret) && hashClaimToken(presented) === secret;
+  const presentedHash = hashClaimToken(presented);
+  const presentedBuf = Buffer.from(presentedHash);
+  return (store.profileSecrets[canon] ?? []).some((secret) => {
+    const secretBuf = Buffer.from(secret);
+    return (
+      secretBuf.length === presentedBuf.length &&
+      timingSafeEqual(secretBuf, presentedBuf)
+    );
+  });
 }
+
+/** Issue a fresh claim token for one browser and remember only
+ *  its hash. Other browsers' tokens keep working (F1b). */
+function issueClaimToken(handle: string): string {
+  const token = randomBytes(24).toString('hex');
+  const list = store.profileSecrets[handle] ?? [];
+  list.push(hashClaimToken(token));
+  store.profileSecrets[handle] = list;
+  saveStore(store);
+  persistSecret(handle);
+  return token;
+}
+
+/** Replace EVERY token for a handle with one fresh token — the
+ *  password-reset rotation: all other browsers are signed out. */
+function rotateAllClaimTokens(handle: string): string {
+  const token = randomBytes(24).toString('hex');
+  store.profileSecrets[handle] = [hashClaimToken(token)];
+  saveStore(store);
+  persistSecret(handle);
+  return token;
+}
+
+// ── Account credentials (F1b) ────────────────────────────────────
+
+function credentialFor(handle: string): AccountCredential | null {
+  const canon = canonicalHandle(handle) ?? handle;
+  return credentials[canon] ?? null;
+}
+
+function hasPasswordFor(handle: string): boolean {
+  return Boolean(credentialFor(handle)?.passwordHash);
+}
+
+/** A recovery email from a request body: undefined = not provided,
+ *  null = provided but invalid, string = the trimmed address. */
+function bodyEmail(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (!isValidEmail(value)) return null;
+  return (value as string).trim();
+}
+
+// Login + reset attempts are rate-limited per name and per IP
+// (passwords.ts AttemptLimiter; in-memory windows are minutes).
+const loginNameLimiter = new AttemptLimiter(5, 10 * 60 * 1000);
+const loginIpLimiter = new AttemptLimiter(20, 10 * 60 * 1000);
+const resetNameLimiter = new AttemptLimiter(3, 60 * 60 * 1000);
+const resetIpLimiter = new AttemptLimiter(10, 60 * 60 * 1000);
+// Reset-code lifetime: fifteen minutes in production; the env
+// override exists so tests can exercise the expiry path without
+// waiting (same seam style as KNOB_MAIL_CAPTURE_FILE).
+const RESET_CODE_TTL =
+  Number(process.env.KNOB_RESET_CODE_TTL_MS) || RESET_CODE_TTL_MS;
+// A throwaway hash so a login attempt for an unknown or
+// passwordless account costs the same scrypt as a real one —
+// the failure stays uniform in timing as well as in copy.
+const DUMMY_PASSWORD_HASH = hashPassword('not-a-real-password');
 
 /** Validate a name for pick/claim (design §4.3 + A.1): an
  *  existing profile's canonical casing is what gets validated,
@@ -779,7 +876,15 @@ async function startServer() {
   app.get('/api/profile/:handle', (req, res) => {
     const canon = canonicalHandle(req.params.handle) ?? req.params.handle;
     const profile = getOrCreateProfile(canon);
-    res.json({ ...profile, staff: staffFlagFor(profile.handle) });
+    res.json({
+      ...profile,
+      staff: staffFlagFor(profile.handle),
+      // F1b account state the client needs (gate prompt, login
+      // copy). Booleans only — the recovery email itself is never
+      // in this or any other payload.
+      claimed: isClaimedHandle(profile.handle),
+      hasPassword: hasPasswordFor(profile.handle),
+    });
   });
 
   // Claim a handle (plan §6 identity): the first client to claim a
@@ -787,7 +892,12 @@ async function startServer() {
   // afterwards. The token is returned exactly once, here or on the
   // first profile post for an unclaimed handle.
   app.post('/api/profile/claim', (req, res) => {
-    const raw = String((req.body as { handle?: string })?.handle ?? '');
+    const body = (req.body ?? {}) as {
+      handle?: string;
+      password?: string;
+      email?: string;
+    };
+    const raw = String(body.handle ?? '');
     // Name rules at claim time (design §4.3 + A.1): length,
     // profanity, and the [KNOB] reservation — a refused claim
     // creates nothing, so the handle stays exactly as available
@@ -803,17 +913,286 @@ async function startServer() {
     // (design §4.3): a guest's accumulated record under this name
     // becomes the claimant's, first-seen casing preserved.
     const handle = canonicalHandle(raw) ?? verdict.name;
-    if (store.profileSecrets[handle]) {
+    if (isClaimedHandle(handle)) {
       res.status(409).json({ error: 'Handle already claimed' });
       return;
     }
-    const token = randomBytes(24).toString('hex');
-    store.profileSecrets[handle] = hashClaimToken(token);
+    // F1b: a claim is an account, and an account gets a password.
+    // Without one there is no way back into the name from another
+    // browser — so a claim without a password is refused whole.
+    const pwProblem = passwordProblem(body.password);
+    if (pwProblem) {
+      res.status(400).json({ error: pwProblem });
+      return;
+    }
+    const email = bodyEmail(body.email);
+    if (email === null) {
+      res.status(400).json({ error: INVALID_EMAIL_MESSAGE });
+      return;
+    }
+    credentials[handle] = {
+      passwordHash: hashPassword(body.password as string),
+      recoveryEmail: email ?? null,
+      resetCodeHash: null,
+      resetExpiresAt: null,
+    };
+    persistCredential(handle);
     getOrCreateProfile(handle);
-    saveStore(store);
-    persistSecret(handle);
+    const token = issueClaimToken(handle);
     persistProfile(handle);
     res.json({ ok: true, handle, claimToken: token });
+  });
+
+  // Log in (F1b): name + password on ANY browser issues that
+  // browser a fresh claim token. The failure is uniform — unknown
+  // name, unclaimed name, passwordless account and wrong password
+  // all read the same — and attempts are rate-limited per name
+  // and per IP.
+  app.post('/api/profile/login', (req, res) => {
+    const body = (req.body ?? {}) as { handle?: string; password?: string };
+    const raw = String(body.handle ?? '');
+    const canon = canonicalHandle(raw) ?? raw.trim();
+    const nameKey = `name:${canon.toLowerCase()}`;
+    const ipKey = `ip:${req.ip ?? 'unknown'}`;
+    if (!loginNameLimiter.try(nameKey) || !loginIpLimiter.try(ipKey)) {
+      res.status(429).json({ error: TOO_MANY_ATTEMPTS_MESSAGE });
+      return;
+    }
+    const cred = credentialFor(canon);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const ok =
+      cred?.passwordHash != null &&
+      isClaimedHandle(canon) &&
+      verifyPassword(password, cred.passwordHash);
+    if (!ok) {
+      // Spend the same scrypt on the failure paths that have no
+      // real hash to check, so timing doesn't tell them apart.
+      if (!cred?.passwordHash) verifyPassword(password, DUMMY_PASSWORD_HASH);
+      res.status(401).json({ error: LOGIN_FAILED_MESSAGE });
+      return;
+    }
+    loginNameLimiter.reset(nameKey);
+    const handle = canonicalHandle(raw) as string;
+    const token = issueClaimToken(handle);
+    const profile = getOrCreateProfile(handle);
+    res.json({
+      ok: true,
+      handle,
+      claimToken: token,
+      profile: {
+        ...profile,
+        staff: staffFlagFor(handle),
+        claimed: true,
+        hasPassword: true,
+      },
+    });
+  });
+
+  // Set a password on an EXISTING claimed account (F1b): the
+  // accounts claimed before passwords existed. The browser must
+  // hold the claim token — that token is the proof this is the
+  // owner's browser. An account that already has a password goes
+  // through /api/profile/account (change) or the reset flow.
+  app.post('/api/profile/set-password', (req, res) => {
+    const body = (req.body ?? {}) as {
+      handle?: string;
+      claimToken?: string;
+      password?: string;
+      email?: string;
+    };
+    const raw = String(body.handle ?? '');
+    const handle = canonicalHandle(raw) ?? raw.trim();
+    if (!claimTokenValid(handle, body.claimToken)) {
+      res.status(403).json({
+        error:
+          'That only works from the browser that holds this name\'s claim — open the game there, or log in if you already set a password.',
+      });
+      return;
+    }
+    if (hasPasswordFor(handle)) {
+      res.status(409).json({
+        error:
+          'This account already has a password. Change it from your profile, or reset it by email.',
+      });
+      return;
+    }
+    const pwProblem = passwordProblem(body.password);
+    if (pwProblem) {
+      res.status(400).json({ error: pwProblem });
+      return;
+    }
+    const email = bodyEmail(body.email);
+    if (email === null) {
+      res.status(400).json({ error: INVALID_EMAIL_MESSAGE });
+      return;
+    }
+    const existing = credentialFor(handle);
+    credentials[handle] = {
+      passwordHash: hashPassword(body.password as string),
+      recoveryEmail: email ?? existing?.recoveryEmail ?? null,
+      resetCodeHash: existing?.resetCodeHash ?? null,
+      resetExpiresAt: existing?.resetExpiresAt ?? null,
+    };
+    persistCredential(handle);
+    res.json({
+      ok: true,
+      handle,
+      hasPassword: true,
+      recoveryEmailHint: credentials[handle].recoveryEmail
+        ? maskEmail(credentials[handle].recoveryEmail as string)
+        : null,
+    });
+  });
+
+  // The account surface (F1b): token-holding browsers read the
+  // account state (masked email hint only) and update it — set or
+  // clear the recovery email, change the password. A password
+  // change keeps THIS browser's token and rotates every other
+  // browser out, like the reset flow.
+  app.post('/api/profile/account', (req, res) => {
+    const body = (req.body ?? {}) as {
+      handle?: string;
+      claimToken?: string;
+      email?: string;
+      newPassword?: string;
+    };
+    const raw = String(body.handle ?? '');
+    const handle = canonicalHandle(raw) ?? raw.trim();
+    if (!claimTokenValid(handle, body.claimToken)) {
+      res.status(403).json({
+        error: 'That only works from a browser signed in to this name.',
+      });
+      return;
+    }
+    const cred: AccountCredential = credentials[handle] ?? {
+      passwordHash: null,
+      recoveryEmail: null,
+      resetCodeHash: null,
+      resetExpiresAt: null,
+    };
+    if (body.email !== undefined) {
+      if (body.email === '') {
+        cred.recoveryEmail = null;
+      } else {
+        const email = bodyEmail(body.email);
+        if (email === null || email === undefined) {
+          res.status(400).json({ error: INVALID_EMAIL_MESSAGE });
+          return;
+        }
+        cred.recoveryEmail = email;
+      }
+      credentials[handle] = cred;
+      persistCredential(handle);
+    }
+    if (body.newPassword !== undefined) {
+      const pwProblem = passwordProblem(body.newPassword);
+      if (pwProblem) {
+        res.status(400).json({ error: pwProblem });
+        return;
+      }
+      cred.passwordHash = hashPassword(body.newPassword);
+      credentials[handle] = cred;
+      persistCredential(handle);
+      // Rotate every OTHER browser out; this one keeps its token.
+      store.profileSecrets[handle] = [
+        hashClaimToken(body.claimToken as string),
+      ];
+      saveStore(store);
+      persistSecret(handle);
+    }
+    res.json({
+      ok: true,
+      handle,
+      hasPassword: Boolean(cred.passwordHash),
+      recoveryEmailHint: cred.recoveryEmail
+        ? maskEmail(cred.recoveryEmail)
+        : null,
+    });
+  });
+
+  // Password reset (F1b): the recovery email is the only way back
+  // when both password and tokens are gone. Request answers are
+  // uniform (no account oracle); the code is one-time, hashed at
+  // rest and lives fifteen minutes.
+  app.post('/api/profile/reset-request', async (req, res) => {
+    const body = (req.body ?? {}) as { handle?: string };
+    const raw = String(body.handle ?? '');
+    const canon = canonicalHandle(raw) ?? raw.trim();
+    const nameKey = `name:${canon.toLowerCase()}`;
+    const ipKey = `ip:${req.ip ?? 'unknown'}`;
+    if (!resetNameLimiter.try(nameKey) || !resetIpLimiter.try(ipKey)) {
+      res.status(429).json({ error: TOO_MANY_ATTEMPTS_MESSAGE });
+      return;
+    }
+    res.json({
+      ok: true,
+      message:
+        'If that account has a recovery email, a reset code is on its way.',
+    });
+    const cred = credentialFor(canon);
+    if (!cred?.recoveryEmail || !isClaimedHandle(canon)) return;
+    const code = generateResetCode();
+    cred.resetCodeHash = hashResetCode(code);
+    cred.resetExpiresAt = Date.now() + RESET_CODE_TTL;
+    credentials[canon] = cred;
+    persistCredential(canon);
+    try {
+      await sendMail({
+        to: cred.recoveryEmail,
+        subject: 'Your knob.io password reset code',
+        text: [
+          `Hi ${canon},`,
+          '',
+          `Your knob.io password reset code is ${code}.`,
+          'It works once and expires in 15 minutes.',
+          '',
+          "If you didn't ask for this, ignore this email — your",
+          'password has not changed.',
+        ].join('\n'),
+      });
+    } catch (err) {
+      // The answer stays uniform; the failure is the operator's
+      // problem, and neither the code nor the address is logged.
+      console.error(
+        `Knob.io reset mail failed for ${canon}:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  });
+
+  app.post('/api/profile/reset', (req, res) => {
+    const body = (req.body ?? {}) as {
+      handle?: string;
+      code?: string;
+      newPassword?: string;
+    };
+    const pwProblem = passwordProblem(body.newPassword);
+    if (pwProblem) {
+      res.status(400).json({ error: pwProblem });
+      return;
+    }
+    const raw = String(body.handle ?? '');
+    const canon = canonicalHandle(raw) ?? raw.trim();
+    const cred = credentialFor(canon);
+    const code = typeof body.code === 'string' ? body.code : '';
+    if (
+      !cred?.resetCodeHash ||
+      cred.resetExpiresAt == null ||
+      Date.now() > cred.resetExpiresAt ||
+      !resetCodeMatches(code, cred.resetCodeHash)
+    ) {
+      res.status(401).json({ error: RESET_CODE_FAILED_MESSAGE });
+      return;
+    }
+    cred.passwordHash = hashPassword(body.newPassword as string);
+    cred.resetCodeHash = null;
+    cred.resetExpiresAt = null;
+    credentials[canon] = cred;
+    persistCredential(canon);
+    // Every other browser is signed out; this one gets the only
+    // fresh token.
+    const token = rotateAllClaimTokens(canon);
+    res.json({ ok: true, handle: canon, claimToken: token });
   });
 
   app.post('/api/profile', (req, res) => {
@@ -840,21 +1219,24 @@ async function startServer() {
       (typeof req.header('x-knob-token') === 'string' && req.header('x-knob-token')) ||
       incoming.claimToken ||
       '';
-    const secret = store.profileSecrets[handle];
+    const claimed = isClaimedHandle(handle);
 
     let newClaimToken: string | undefined;
-    if (secret) {
-      if (!presented || hashClaimToken(presented) !== secret) {
+    if (claimed) {
+      if (!claimTokenValid(handle, presented)) {
         res.status(403).json({ error: 'Handle is claimed; a valid token is required' });
         return;
       }
     } else if (presented) {
       // First write carrying a token claims the handle with it.
-      store.profileSecrets[handle] = hashClaimToken(presented);
+      // (Legacy auto-claim path: such accounts have no password
+      // until the owner sets one — F1b prompts them at the gate.)
+      store.profileSecrets[handle] = [hashClaimToken(presented)];
+      saveStore(store);
+      persistSecret(handle);
     } else {
       // First write with no token claims the handle and issues one.
-      newClaimToken = randomBytes(24).toString('hex');
-      store.profileSecrets[handle] = hashClaimToken(newClaimToken);
+      newClaimToken = issueClaimToken(handle);
     }
 
     // Server-owned fields (MMR, tier, all stats) always come from the
@@ -864,7 +1246,12 @@ async function startServer() {
     saveStore(store);
     persistProfile(updated.handle);
     persistSecret(updated.handle);
-    const out = { ...updated, staff: staffFlagFor(updated.handle) };
+    const out = {
+      ...updated,
+      staff: staffFlagFor(updated.handle),
+      claimed: isClaimedHandle(updated.handle),
+      hasPassword: hasPasswordFor(updated.handle),
+    };
     res.json(newClaimToken ? { ...out, claimToken: newClaimToken } : out);
   });
 

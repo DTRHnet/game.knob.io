@@ -74,6 +74,199 @@ const IMPACTS: ImpactFxStyle[] = ['shockwave', 'shatter', 'starburst'];
 const DEATHS: DeathFxStyle[] = ['pixel', 'implode', 'confetti'];
 const EMOTES = ['BONK!', 'CLUTCH!', 'NICE TRY', 'NOPE!', 'TOO HEAVY'];
 
+/**
+ * Account settings (F1b): shown only for claimed handles. Reads
+ * and writes go through /api/profile/account with this browser's
+ * claim token; the recovery email is only ever displayed as the
+ * server's masked hint. A passwordless (pre-F1b) account sets
+ * its first password through /api/profile/set-password instead.
+ */
+const AccountSection: React.FC<{ profile: PlayerProfile }> = ({ profile }) => {
+  const token =
+    typeof window !== 'undefined'
+      ? window.localStorage.getItem(`knob.token.${profile.handle}`)
+      : null;
+  const [hint, setHint] = useState<string | null>(null);
+  const [hasPassword, setHasPassword] = useState<boolean>(
+    profile.hasPassword === true
+  );
+  const [emailInput, setEmailInput] = useState('');
+  const [pwInput, setPwInput] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/profile/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle: profile.handle, claimToken: token }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.ok) {
+          setHint(data.recoveryEmailHint ?? null);
+          setHasPassword(data.hasPassword === true);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const run = async (fn: () => Promise<{ ok: boolean; message: string }>) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await fn();
+      if (result.ok) setNotice(result.message);
+      else setError(result.message);
+    } catch {
+      setError('Could not reach the server.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEmail = (clear: boolean) =>
+    run(async () => {
+      const res = await fetch('/api/profile/account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          handle: profile.handle,
+          claimToken: token,
+          email: clear ? '' : emailInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return { ok: false, message: data.error || 'That email could not be saved.' };
+      setHint(data.recoveryEmailHint ?? null);
+      setEmailInput('');
+      return {
+        ok: true,
+        message: clear
+          ? 'Recovery email removed. A lost password now can\'t be recovered.'
+          : 'Recovery email saved — it only ever receives password-reset codes.',
+      };
+    });
+
+  const savePassword = () =>
+    run(async () => {
+      const endpoint = hasPassword
+        ? '/api/profile/account'
+        : '/api/profile/set-password';
+      const body: Record<string, unknown> = {
+        handle: profile.handle,
+        claimToken: token,
+      };
+      if (hasPassword) body.newPassword = pwInput;
+      else body.password = pwInput;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) return { ok: false, message: data.error || 'That password could not be saved.' };
+      setHasPassword(true);
+      setPwInput('');
+      return {
+        ok: true,
+        message: hasPassword
+          ? 'Password changed. Other browsers were signed out; this one stays in.'
+          : 'Password set — you can now sign in on any browser.',
+      };
+    });
+
+  const inputCls =
+    'bg-[#141B29] border border-white/12 rounded-md px-3 py-2 text-sm text-white w-full';
+  const btnCls =
+    'px-4 py-2 rounded-lg bg-[#FF4D3D] hover:bg-[#ff6152] text-xs font-bold text-white cursor-pointer disabled:opacity-60';
+
+  return (
+    <div className="rounded-xl bg-[#0E131E] border border-white/10 p-4 space-y-3">
+      <h3 className="text-sm font-bold text-white">Account</h3>
+      {!token ? (
+        <p className="text-xs leading-relaxed text-slate-400">
+          This browser doesn&apos;t hold the sign-in for this claimed
+          name, so account settings can&apos;t be changed here. Log in
+          with your name and password from the pick sheet instead.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs leading-relaxed text-slate-400">
+            Password: {hasPassword ? 'set' : 'not set yet'} · Recovery
+            email: {hint ?? 'none'}
+          </p>
+          <div className="flex flex-col gap-1 text-xs text-slate-400">
+            Recovery email (optional)
+            <div className="flex gap-2">
+              <input
+                type="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder={hint ?? 'you@example.com'}
+                className={inputCls}
+              />
+              <button
+                type="button"
+                disabled={busy || !emailInput.trim()}
+                onClick={() => saveEmail(false)}
+                className={btnCls}
+              >
+                Save
+              </button>
+              {hint && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => saveEmail(true)}
+                  className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Only ever used to send a password-reset code — it is
+              never shown in full anywhere. Without one, a lost
+              password can&apos;t be recovered.
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 text-xs text-slate-400">
+            {hasPassword ? 'Change password' : 'Set a password'}
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={pwInput}
+                onChange={(e) => setPwInput(e.target.value)}
+                autoComplete="new-password"
+                className={inputCls}
+              />
+              <button
+                type="button"
+                disabled={busy || pwInput.length < 8}
+                onClick={savePassword}
+                className={btnCls}
+              >
+                Save
+              </button>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              At least 8 characters. Changing it signs your other
+              browsers out.
+            </span>
+          </div>
+          {notice && <div className="text-xs text-emerald-400">{notice}</div>}
+          {error && <div className="text-xs text-[#FFB3AB]">{error}</div>}
+        </>
+      )}
+    </div>
+  );
+};
+
 export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
   initialTab,
   profile,
@@ -433,6 +626,10 @@ export const StudioAndProfileModal: React.FC<StudioAndProfileModalProps> = ({
                     <div className="text-xs text-emerald-400">{profileNotice}</div>
                   )}
                 </div>
+
+                {/* Account (F1b): password + recovery email for
+                    claimed handles; renders nothing for guests. */}
+                {profile.claimed && <AccountSection profile={profile} />}
 
                 {/* Meaningful Performance Metrics */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

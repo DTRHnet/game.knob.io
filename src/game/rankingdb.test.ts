@@ -112,7 +112,7 @@ test('profiles and secrets round-trip, and survive a reopen', () => {
   const db = new RankingDb(file);
   db.saveProfile(sampleProfile('Nova'));
   db.saveProfile(sampleProfile('Vex'));
-  db.saveSecret('Nova', 'deadbeef');
+  db.saveSecret('Nova', ['deadbeef']);
   assert.equal(db.countProfiles(), 2);
   db.close();
 
@@ -121,7 +121,7 @@ test('profiles and secrets round-trip, and survive a reopen', () => {
     const profiles = reopened.loadProfiles();
     assert.deepEqual(profiles['Nova'], sampleProfile('Nova'));
     assert.deepEqual(profiles['Vex'], sampleProfile('Vex'));
-    assert.deepEqual(reopened.loadSecrets(), { Nova: 'deadbeef' });
+    assert.deepEqual(reopened.loadSecrets(), { Nova: ['deadbeef'] });
 
     // Upsert moves the stored profile.
     const moved = { ...sampleProfile('Nova'), mmr: 1400 };

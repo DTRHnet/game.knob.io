@@ -294,7 +294,7 @@ test('server: claimed seat rebinds only with the claim token', async () => {
     const claimRes = await fetch(`${BASE}/api/profile/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle: 'RebindPro' }),
+      body: JSON.stringify({ handle: 'RebindPro', password: 'test-password-1' }),
     });
     assert.equal(claimRes.status, 200);
     const { claimToken } = (await claimRes.json()) as { claimToken: string };

@@ -156,7 +156,7 @@ async function claim(base: string, handle: string): Promise<string> {
   const res = await fetch(`${base}/api/profile/claim`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ handle }),
+    body: JSON.stringify({ handle, password: 'test-password-1' }),
   });
   assert.equal(res.status, 200, `claim ${handle}`);
   const { claimToken } = (await res.json()) as { claimToken: string };
