@@ -1,8 +1,8 @@
 import React from 'react';
 import { GameMode, PlayerProfile } from '../game/types';
 import { COPYRIGHT_LINE, GOAL_LINE, TOUCH_LEGEND } from '../game/onboarding';
+import { BETA_LABEL, IS_BETA, VERSION_LABEL } from '../game/version';
 import { StaffName } from './StaffName';
-import { RankLegend, RankSummary } from './RankLine';
 import { useMobileControls } from './useMobileControls';
 
 interface TitleScreenProps {
@@ -64,20 +64,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <path d="M35 28L40 24" stroke="#F8FAFC" strokeWidth="2.5" strokeLinecap="round" />
             </svg>
             <div>
-              <h1
-                className="text-5xl sm:text-6xl font-extrabold tracking-tight text-white leading-none"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                KNOB<span className="text-[#FF4D3D]">.IO</span>
-              </h1>
+              <div className="flex items-center gap-3">
+                <h1
+                  className="text-5xl sm:text-6xl font-extrabold tracking-tight text-white leading-none"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  KNOB<span className="text-[#FF4D3D]">.IO</span>
+                </h1>
+                {IS_BETA && (
+                  <span
+                    data-testid="beta-tag"
+                    className="rounded-full bg-[#F59E0B] px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-widest text-[#0F172A]"
+                  >
+                    {BETA_LABEL}
+                  </span>
+                )}
+              </div>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium">
                 <span><StaffName name={profile.handle} staff={profile.staff} /></span>
                 <span aria-hidden="true">·</span>
-                <RankSummary tier={profile.tier} mmr={profile.mmr} />
+                <span className="tabular-nums">{profile.tier} ({profile.mmr} MMR)</span>
                 <span aria-hidden="true">·</span>
                 <span>{profile.season}</span>
               </div>
-              <RankLegend className="mt-1.5 max-w-md text-[11px] leading-snug text-slate-400" />
             </div>
           </div>
 
@@ -131,9 +140,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               Studio & Profile
             </button>
           </div>
-          <p className="text-[11px] text-slate-400 -mt-4">
-            Play Now starts instantly against bots — practice, no rating at stake.
-          </p>
         </div>
       </div>
 
@@ -144,6 +150,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {touchClient
             ? TOUCH_LEGEND
             : 'WASD / Arrows Move · Space / Up Jump & Double Jump · Q/F or Mouse Spin/Aim Knob · Shift / X Heavy · E Emote'}
+        </div>
+        <div data-testid="version-line" className="text-[11px] text-slate-500 tabular-nums">
+          {VERSION_LABEL}
+          {IS_BETA ? ` · ${BETA_LABEL}` : ''}
         </div>
         <div data-testid="copyright-line" className="text-[11px] text-slate-500">
           {COPYRIGHT_LINE}

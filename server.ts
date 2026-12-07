@@ -24,6 +24,7 @@ import { buildReplayFrame, sanitizeInput } from './src/game/netmatch';
 import { MatchmakingQueue, type QueueEntry } from './src/game/matchmaking';
 import { computeRankTier, filterProfanity, updateMmr } from './src/game/physics';
 import { mergeClientProfilePost, SERVER_REGION } from './src/game/profile';
+import { GAME_VERSION } from './src/game/version';
 import {
   CLAIMED_NAME_MESSAGE,
   PERSONAL_COLORS,
@@ -913,6 +914,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
+      version: GAME_VERSION,
       lobbies: lobbies.size,
       spectatorJoins: spectatorStats.joins,
       spectatorChatSends: spectatorStats.chatSends,
@@ -1984,7 +1986,7 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Knob.io server running on http://0.0.0.0:${PORT}`);
+    console.log(`Knob.io server running on http://0.0.0.0:${PORT} (v${GAME_VERSION})`);
   });
 }
 
