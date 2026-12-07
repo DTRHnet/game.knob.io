@@ -1,5 +1,35 @@
 @import "tailwindcss";
 
+/* Self-hosted fonts (CG-A packaging): the three families the UI
+   uses, latin subsets, SIL Open Font License 1.1 (see
+   public/fonts/OFL.txt). Each file is the family's variable font,
+   so one @font-face with a weight range covers every weight the UI
+   asks for. These previously loaded from Google's CDN; portal
+   builds must be self-contained, and the home build uses the same
+   local files — same typefaces, same rendering, no third-party
+   request. */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: swap;
+  src: url('/fonts/bricolage.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jakarta.woff2') format('woff2');
+}
+
 @theme {
   --font-display: "Bricolage Grotesque", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
