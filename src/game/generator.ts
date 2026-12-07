@@ -805,11 +805,19 @@ function buildTower(ctx: BuildCtx): void {
 
 function buildPinball(ctx: BuildCtx): void {
   const { rng } = ctx;
+  // Generator v2 gate-fix round 8 (2026-12-07): floor 700 -> 640.
+  // The 9001 median (62.4 s at HEAD; 63.8 s with the tried-and-reverted
+  // fuse-HP 75 -> 40 lever, which fixed the 7001 stall but not the 9001
+  // duration) sits over the 60 s ceiling while 7001 sits at ~52 s: a
+  // narrower bouncy floor drops more bots off the edges, ending matches
+  // sooner. The floor alone passes both seeds (7001 47.9 s / stuck 0;
+  // 9001 45.3 s / stuck 0; recovery ~29% both seeds), so the fuse lever
+  // was reverted. Spawns (470/810, 485) stay well inside the 320-960 span.
   const floor: MapPlatform = {
     id: 'gen-floor',
     x: 640,
     y: 560 + (rng() - 0.5) * 10,
-    w: 700,
+    w: 640,
     h: 28,
     angle: 0,
     material: 'bouncy',

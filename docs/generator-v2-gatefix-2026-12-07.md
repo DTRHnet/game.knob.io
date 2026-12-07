@@ -5,13 +5,11 @@ docs/generator-v2-2026-12-07.md); this cycle fixes the six failing
 candidates plus the recovery-tools derivation question.
 
 **Result: 3/9 → 6/9 passing after rounds 1–3, 6/9 → 7/9 after
-round 4, 7/9 → 8/9 after round 5** (seedBase 7001, 24 mixed + 40 symmetry throughout).
+round 4, 7/9 → 8/9 after round 5** (seedBase 7001, 24 mixed + 40 symmetry throughout). **Round 8: 5/9 → 6/9 promoted** under the two-seed rule (7001 + 9001) — g7's floor lever clears both its failing seeds.
 Rounds 1–3 fixed gen2-g2 (harness), gen2-g6 (tower top), gen2-g9
 (terraces jet). Round 4 fixed gen2-g4 (highs widened: gen-high-r
 1.3% → 1.8%). Round 5 fixed gen2-g3 (high lane restored: timeout
-25.0% → 20.8%). Still failing: gen2-g7 only (stuck 1, at the
-fuse/magnet centre — a one-seed artefact: stuck 0 at seedBases 8001
-and 9001, geometry left alone). No gate was weakened; no threshold changed. No Pack-1 or shipped map data
+25.0% → 20.8%). Round 8 promotes gen2-g7 (floor 700 → 640); the remaining one-seed failures are g3 (timeout at 9001), g5 (stuck 1 at 9001) and g8 (recovery + stuck 1 at 9001) — see Round 8. No gate was weakened; no threshold changed. No Pack-1 or shipped map data
 touched; no live service touched; no push to GitHub (local commit
 only, per standing rules). Trust-ladder wiring (§3.2) not started.
 
@@ -25,7 +23,7 @@ only, per standing rules). Trust-ladder wiring (§3.2) not started.
 | gen2-g4 air-lanes · sky · bumper | FAIL recovery 5.3%; occupancy 0.9% | **PASS** | — (gen-high-r 1.9%, gen-high-l 2.5%; timeout 16.7%, recovery 32.3% — improved by the same lane restore) |
 | gen2-g5 tower · slate | PASS | **PASS** | — (median 39.1 → 48.9 s, still inside 12–60 s) |
 | gen2-g6 tower · slate · timer-wind | FAIL occupancy 1.1% | **PASS** | — (gen-top 1.1% → 2.6%) |
-| gen2-g7 pinball · forge · magnet · detonate | FAIL median 84.2 s; timeout 29.2% | FAIL | stuck 1 (median 51.5 s ✓, timeout 12.5% ✓, recovery 24.1% ✓, FSL 4/24 ✓; stuck 0 at seedBases 8001/9001 — one-seed artefact) |
+| gen2-g7 pinball · forge · magnet · detonate | FAIL median 84.2 s; timeout 29.2% | **PASS (round 8)** | promoted under the two-seed rule — floor 700 → 640: 7001 median 47.9 s / timeout 0% / stuck 0, 9001 median 45.3 s / timeout 8.3% / stuck 0 |
 | gen2-g8 pit · slate · gate-switch | PASS | **PASS** | — (identical numbers every round) |
 | gen2-g9 terraces · forge · bumper · break-surge | FAIL median 66 s; timeout 41.7% | **PASS** | — (median 52.9 s, timeout 12.5%, recovery 50.0%) |
 
@@ -247,24 +245,8 @@ below the line and sticky walls do).
 
 - **gen2-g3 — now PASSING** (round 5: timeout 20.8%, median
   42.8 s, recovery 28.4%, stuck 0). No longer failing.
-- **gen2-g7 — stuck 1 (median 51.5 s, timeout 12.5%, recovery
-  24.1%).** One bot stalled on the fuse at (640,257) inside the
-  magnet zone at seedBase 7001 — confirmed a one-seed artefact
-  in round 5 (stuck 0 at seedBases 8001 and 9001; stuck 0 at both
-  neighbouring bumper impulses too). Next hypothesis for round 6:
-  decide the policy first, then the lever. Policy options: (a)
-  accept the 7001 stall as seed noise and move on (the gate as
-  written is single-seed, so this needs Kev's call, not a code
-  change); (b) evaluate the gate across two seedBases and require
-  the stall to reproduce (a harness change, not a gate weakening
-  — thresholds stay byte-identical); (c) apply a geometry lever
-  anyway so 7001 itself clears — narrower floor (700 → ~640)
-  or more frequent detonation (fuse HP 75 → lower). Also watch
-  the duration median: 51.5 s at 7001 but 62.4 s at 9001, so any
-  round-6 lever should be checked against a second seedBase for
-  median headroom, not just stuck. The magnet stays 130/120; the
-  bumper midpoint 570/590 is the best measured point (median
-  51.5 s, FSL 4/24).
+- **gen2-g7 — now PROMOTED** (round 8: floor 700 → 640 — 7001 median 47.9 s / timeout 0% / stuck 0, 9001 median 45.3 s / timeout 8.3% / stuck 0; third seed 8001 also passes, 51.9 s / stuck 0). The fuse-HP lever was tried first (75 → 40 fixed the 7001 stall but left the 9001 median at 63.8 s) and reverted once the floor alone proved sufficient — see Round 8.
+- **Remaining one-seed failures (round 8): gen2-g3** (timeout 33.3% at 9001, passes 7001), **gen2-g5** (stuck 1 at 9001, seat 2 (680,153), 87.67 s), **gen2-g8** (recovery 19.4% + stuck 1 at 9001, seat 1 (388,428), 8.94 s). Each holds one passing seed; next round is theirs, or a gate-design question for Kev (round 6 options). Trust-ladder wiring (§3.2) still not started.
 
 ## Verification (final code state)
 
@@ -401,6 +383,17 @@ below the line and sticky walls do).
   === r3 `gates`, same key order and values). `src/game/maps.ts`
   untouched (0 diff lines). No geometry changes anywhere in this chunk.
 
+
+## Round 8 — g7 pinball rework (floor lever), 2026-12-07 ~08:40 EST
+
+- **The problem, restated:** g7 was the only candidate failing BOTH seeds under the two-seed promotion rule — stuck 1 at 7001 (bot-2, seat 2, (640,257), 79.89 s, resting on the fuse inside the magnet zone) and median 62.4 s at 9001 vs the 60 s ceiling. Medians across seeds 51.5 / 53.8 / 62.4 s: genuinely marginal on duration, not just the stall.
+- **Mechanics read before any lever (physics.ts):** the fuse only takes damage from hard impacts (impactSpeed > 120, dmg = speed × 0.16, ×2.1 if heavy), so HP 75 needed 2–3 hard landings; a bot resting on it deals no damage at all, and the magnet (centre 640,300, radius 120) pulls it down onto the fuse — that is the stall. The fuse respawns 6.5 s after breaking, so a break drops whatever stands on it. `detonate_bumpers` applies NO impulse (chainFlash + shockwave only) — the "more frequent detonation" lever named in round 5 cannot dislodge a stuck bot and was not tried. The magnet stays 130/120 (non-monotonic; 130 → 90 regressed in rounds 1–3); centre bumpers stay 570/590.
+- **Lever 1 — fuse HP 75 → 40** (`docs/generator-v2-gatefix-r8-g7-fuse40-2026-12-07.json`): 7001 PASS, stuck 0 (was 1), median 52.0 s, timeout 8.3%, recovery 23.6%; 9001 still FAIL, median 63.8 s (was 62.4 s — slightly worse), stuck 0, recovery 22.3%. The stall is fixed — one hard landing now breaks the fuse — but duration at 9001 is untouched. Verdict: fixes half the problem, kept only as a trial.
+- **Lever 2 — floor 700 → 640, on top of lever 1** (`docs/generator-v2-gatefix-r8-g7-fuse40-floor640-2026-12-07.json`): 7001 PASS (median 45.0 s, stuck 0, recovery 27.7%); 9001 PASS (median 50.1 s, stuck 0, recovery 30.1%, timeout 8.3%). The narrower bouncy floor drops more bots off the edges, ending matches sooner — and recovery ROSE (more falls, caught by the save jets), so the feared recovery cost never materialised. g7 PROMOTED with both levers.
+- **Refinement — floor alone** (`docs/generator-v2-gatefix-r8-g7-floor640-2026-12-07.json`): re-tested with the fuse reverted to 75. 7001 PASS (median 47.9 s, timeout 0%, stuck 0, recovery 29.4%); 9001 PASS (median 45.3 s, timeout 8.3%, stuck 0, recovery 29.8%). The floor alone clears the stall AND beats the two-lever 9001 median (45.3 s vs 50.1 s) — the fuse lever was redundant once the floor moved, and slightly costly on duration. Final diff keeps the floor lever only. Third seed 8001 (floor-only): PASS, median 51.9 s, timeout 0%, stuck 0, recovery 23.7% (`docs/generator-v2-gatefix-r8-g7-floor640-8001-2026-12-07.json`).
+- **Full two-seed proof** (`docs/generator-v2-gatefix-r8-2026-12-07.json`, generated 2026-12-07 13:50 UTC): **6/9 PROMOTED — g1, g2, g4, g6, g7, g9**; 9/9 pass at 7001 alone. Every other candidate reproduces its round-7 numbers exactly (determinism check): g1 27.0/25.4 s, g2 31.7/30.9 s, g4 33.3/31.6 s, g6 27.6/31.4 s, g9 52.9/37.1 s. Still not promoted: g3 (timeout 33.3% at 9001), g5 (stuck 1 at 9001), g8 (recovery 19.4% + stuck 1 at 9001).
+- **Verification (final code state):** `npx tsc --noEmit` clean. `npm run build` (vite) succeeds, 461 ms. Generator + harness tests **30/30** (`npx tsx --test src/game/generator.test.ts src/game/bot-playtest.test.ts`). Full suite **276/283** with exactly the 7 known pre-existing server-test fails (room-match forgery #135, F1b matrix #158, link matrix #198, leaderboard forgery #209, staffSkin #269, tag #275, staff-name #276); no spectator-chat flake this run, no new failure. `DEFAULT_GATES` in the round-8 JSON equals the round-7 gates (no threshold changed). `src/game/maps.ts` untouched (0 diff lines). Diff is one geometry line in `buildPinball` (floor w 700 → 640) plus its comment.
+- **Process note:** this round was worked by two agents in parallel on the same Pi tree (a duplicate dispatch after a bridge timeout); the second agent re-tested the floor lever alone, found it strictly better, and reverted the fuse lever. The journal records the full lever trail so the reverted experiment is not lost. No push to GitHub (local commit only, per standing rules).
 
 ## Notes
 
