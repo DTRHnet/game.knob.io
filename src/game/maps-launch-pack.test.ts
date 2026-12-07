@@ -2,9 +2,11 @@
  * Launch Map Pack (Helper board task 221): the six new maps from the
  * maps extension plan §4.3 — Breaker Yard, Crosswind Flats, The Lift,
  * Pinball Cathedral, The Pit, Pipeworks. Structural checks + a light
- * headless bot smoke per map. The §3.3 bot-playtest gate is still owed
- * (the task 223 harness does not exist yet); these tests prove the maps
- * load, are well-formed, and run — not that they are fun.
+ * headless bot smoke per map. The §3.3 bot-playtest gate lives in
+ * bot-playtest.ts (task 223); these tests prove the maps load, are
+ * well-formed, and run — not that they are fun. Gate fixes 2026-12-07 are
+ * encoded here where they change structure (Pipeworks steps, Crosswind
+ * updraft, Pinball tamed bounce).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,12 +31,12 @@ const LAUNCH_PACK: Array<{
   platforms: number;
   bumpers: number;
 }> = [
-  { id: 'breaker-yard', name: 'Breaker Yard', prefix: 'by-', pool: 'ranked', supportedModes: ['classic'], recommendedMode: 'classic', bgStyle: 'forge', platforms: 4, bumpers: 0 },
+  { id: 'breaker-yard', name: 'Breaker Yard', prefix: 'by-', pool: 'ranked', supportedModes: ['classic'], recommendedMode: 'classic', bgStyle: 'forge', platforms: 5, bumpers: 0 },
   { id: 'crosswind-flats', name: 'Crosswind Flats', prefix: 'cf-', pool: 'ranked', supportedModes: ['classic', 'koth'], recommendedMode: 'classic', bgStyle: 'mesa', platforms: 4, bumpers: 0 },
-  { id: 'the-lift', name: 'The Lift', prefix: 'tl-', pool: 'casual', supportedModes: ['classic', 'survival'], recommendedMode: 'classic', bgStyle: 'forge', platforms: 6, bumpers: 0 },
+  { id: 'the-lift', name: 'The Lift', prefix: 'tl-', pool: 'casual', supportedModes: ['classic', 'survival'], recommendedMode: 'classic', bgStyle: 'forge', platforms: 7, bumpers: 0 },
   { id: 'pinball-cathedral', name: 'Pinball Cathedral', prefix: 'pc-', pool: 'casual', supportedModes: ['arcade', 'classic'], recommendedMode: 'arcade', bgStyle: 'reactor', platforms: 6, bumpers: 8 },
   { id: 'the-pit', name: 'The Pit', prefix: 'tp-', pool: 'casual', supportedModes: ['classic', 'koth'], recommendedMode: 'classic', bgStyle: 'forge', platforms: 6, bumpers: 0 },
-  { id: 'pipeworks', name: 'Pipeworks', prefix: 'pw-', pool: 'casual', supportedModes: ['classic', 'koth'], recommendedMode: 'classic', bgStyle: 'sky', platforms: 10, bumpers: 0 },
+  { id: 'pipeworks', name: 'Pipeworks', prefix: 'pw-', pool: 'casual', supportedModes: ['classic', 'koth'], recommendedMode: 'classic', bgStyle: 'sky', platforms: 7, bumpers: 0 },
 ];
 
 const LOADOUT: CosmeticLoadout = {
@@ -153,12 +155,15 @@ test('launch pack: per-map mechanics match the plan', () => {
   assert.equal(yard.bumpers.length, 0);
   assert.equal(yard.joints.length, 0);
 
-  // N2: two horizontal wind lanes, opposite directions; super-bounce strip.
+  // N2: two horizontal wind lanes, opposite directions; super-bounce strip;
+  // recovery updraft below the strip (gate fix 2026-12-07 — the strip alone
+  // left bots no way back once below it: recovery was 0.9%).
   const flats = byId('crosswind-flats');
   const winds = flats.zones.filter((z) => z.type === 'wind');
-  assert.equal(winds.length, 2);
-  assert.ok(winds.every((z) => z.fy === 0), 'wind lanes are horizontal');
-  assert.ok(winds[0].fx * winds[1].fx < 0, 'wind lanes push opposite ways');
+  const lanes = winds.filter((z) => z.fy === 0);
+  assert.equal(lanes.length, 2);
+  assert.ok(lanes[0].fx * lanes[1].fx < 0, 'wind lanes push opposite ways');
+  assert.ok(winds.some((z) => z.fy < 0), 'recovery updraft below the strip');
   assert.ok(flats.platforms.some((p) => p.material === 'super_bounce'));
 
   // N3: two Y movers on opposite phases (negative moveSpeed = anti-phase).
@@ -169,25 +174,31 @@ test('launch pack: per-map mechanics match the plan', () => {
   assert.ok((movers[0].moveSpeed as number) * (movers[1].moveSpeed as number) < 0, 'lifts run anti-phase');
   assert.ok(lift.zones.some((z) => z.type === 'wind' && z.fy < 0), 'centre updraft');
 
-  // N4: arcade chaos — advanced physics, 8 bumpers, exactly 2 explosive, hyper bounce.
+  // N4: arcade chaos — advanced physics, 8 bumpers, exactly 2 explosive, hyper bounce
+  // (gate fix round 2: taming sv_bounce to 0.9 backfired — median 101.7s -> 120s.
+  // The bumpers ARE the KO pressure; launch goes up, not down.)
   const pinball = byId('pinball-cathedral');
   assert.equal(pinball.advancedPhysics, true);
   assert.equal(pinball.bumpers.filter((b) => b.explosive).length, 2);
   assert.ok((pinball.physicsOverrides?.sv_bounce ?? 0) > 1, 'hyper-bounce sv_bounce override');
 
-  // N5: super-bounce well floor, sticky walls, breakable cover, hill at the bottom.
+  // N5: super-bounce well floor, standard walls (sticky glues bots mid-air — the
+  // 100ms coyote window expires while clinging, so a bot can never jump off;
+  // the climb is human-only and the floor bounce is the bot exit), breakable
+  // cover, hill at the bottom.
   const pit = byId('the-pit');
   assert.ok(pit.platforms.some((p) => p.material === 'super_bounce'));
-  assert.equal(pit.platforms.filter((p) => p.material === 'sticky').length, 2);
+  assert.equal(pit.platforms.filter((p) => p.material === 'sticky').length, 0);
   assert.equal(pit.platforms.filter((p) => p.material === 'breakable').length, 1);
   const hill = pit.objectives.find((o) => o.type === 'koth_hill');
   assert.ok(hill, 'The Pit needs a KotH hill');
   const rimTop = Math.min(...pit.platforms.filter((p) => p.id.startsWith('tp-rim')).map((p) => p.y - p.h / 2));
   assert.ok(hill.y > rimTop, 'KotH hill sits below rim level, at the bottom of the pit');
 
-  // N6: sticky pipe columns with bouncy rims, breakable crates, top-tier drift.
+  // N6: bouncy pipe columns (the rim merged into the pipe top — the pipes are the
+  // mandatory terrace->pyramid bridge), breakable crates, top-tier drift.
   const pipes = byId('pipeworks');
-  assert.equal(pipes.platforms.filter((p) => p.material === 'sticky').length, 2);
+  assert.equal(pipes.platforms.filter((p) => p.material === 'sticky').length, 0);
   assert.equal(pipes.platforms.filter((p) => p.material === 'breakable').length, 2);
   assert.ok(pipes.platforms.some((p) => p.material === 'bouncy'));
   assert.ok(pipes.zones.some((z) => z.type === 'wind' && z.fy === 0), 'gentle sideways drift');
